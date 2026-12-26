@@ -62,6 +62,13 @@ test("appointment schedule changes detect meaningful changes but ignore notes", 
   assert.equal(
     hasAppointmentScheduleChanged(appointment, {
       ...appointment,
+      appointmentDate: appointment.appointmentDate.toISOString(),
+    }),
+    false,
+  );
+  assert.equal(
+    hasAppointmentScheduleChanged(appointment, {
+      ...appointment,
       notes: "Updated note",
     }),
     false,

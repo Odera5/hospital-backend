@@ -715,23 +715,36 @@ export const updateAppointment = async (req, res) => {
       }
     }
 
-    const nextAppointmentDate = appointmentDate || appointment.appointmentDate;
+    const nextAppointmentDate = appointmentDate
+      ? new Date(appointmentDate)
+      : appointment.appointmentDate;
     const nextTimeSlot = timeSlot || appointment.timeSlot;
+    const nextAppointmentType = appointmentType || appointment.appointmentType;
+    const nextDuration = duration ? Number(duration) : appointment.duration;
+    const nextDentistId =
+      dentistId !== undefined ? dentistId || null : appointment.dentistId;
     const nextStatus = status || appointment.status;
-    const hasDentistChanged =
-      dentistId !== undefined &&
-      (dentistId || null) !== (appointment.dentistId || null);
+    const hasAppointmentDateChanged =
+      new Date(nextAppointmentDate).getTime() !==
+      new Date(appointment.appointmentDate).getTime();
+    const hasTimeSlotChanged = nextTimeSlot !== appointment.timeSlot;
+    const hasStatusChanged = nextStatus !== appointment.status;
+    const hasReminderPreferenceChanged =
+      reminderEnabled !== undefined &&
+      parseReminderEnabled(reminderEnabled) !== appointment.reminderEnabled;
+    const hasScheduleChanged = hasAppointmentScheduleChanged(appointment, {
+      appointmentDate: nextAppointmentDate,
+      timeSlot: nextTimeSlot,
+      appointmentType: nextAppointmentType,
+      duration: nextDuration,
+      dentistId: nextDentistId,
+    });
     const shouldReevaluateReminder =
-      reminderEnabled !== undefined ||
-      Boolean(appointmentDate) ||
-      Boolean(timeSlot) ||
-      Boolean(status);
-    const shouldResetPatientConfirmation =
-      Boolean(appointmentDate) ||
-      Boolean(timeSlot) ||
-      appointmentType !== undefined ||
-      duration !== undefined ||
-      hasDentistChanged;
+      hasReminderPreferenceChanged ||
+      hasAppointmentDateChanged ||
+      hasTimeSlotChanged ||
+      hasStatusChanged;
+    const shouldResetPatientConfirmation = hasScheduleChanged;
     const nextReminderPreference =
       reminderEnabled !== undefined
         ? parseReminderEnabled(reminderEnabled)
@@ -747,23 +760,31 @@ export const updateAppointment = async (req, res) => {
           timeSlot: nextTimeSlot,
           nextStatus,
           resetSchedule:
-            reminderEnabled !== undefined ||
-            Boolean(appointmentDate) ||
-            Boolean(timeSlot) ||
-            nextStatus !== appointment.status,
+            hasReminderPreferenceChanged ||
+            hasAppointmentDateChanged ||
+            hasTimeSlotChanged ||
+            hasStatusChanged,
         })
       : {};
 
     const updatedAppointment = await prisma.appointment.update({
       where: { id: appointment.id },
       data: {
-        ...(appointmentDate ? { appointmentDate: new Date(appointmentDate) } : {}),
-        ...(timeSlot ? { timeSlot } : {}),
-        ...(appointmentType ? { appointmentType } : {}),
-        ...(status ? { status } : {}),
+        ...(hasAppointmentDateChanged
+          ? { appointmentDate: nextAppointmentDate }
+          : {}),
+        ...(hasTimeSlotChanged ? { timeSlot: nextTimeSlot } : {}),
+        ...(nextAppointmentType !== appointment.appointmentType
+          ? { appointmentType: nextAppointmentType }
+          : {}),
+        ...(hasStatusChanged ? { status: nextStatus } : {}),
         ...(notes !== undefined ? { notes } : {}),
-        ...(dentistId !== undefined ? { dentistId: dentistId || null } : {}),
-        ...(duration ? { duration: Number(duration) } : {}),
+        ...(nextDentistId !== appointment.dentistId
+          ? { dentistId: nextDentistId }
+          : {}),
+        ...(nextDuration !== appointment.duration
+          ? { duration: nextDuration }
+          : {}),
         ...(shouldResetPatientConfirmation
           ? buildConfirmationUpdate({ reset: true })
           : {}),
