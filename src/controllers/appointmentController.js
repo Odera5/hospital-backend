@@ -11,8 +11,10 @@ import {
 import {
   SLOT_MINUTES,
   getAppointmentStartDateTime,
+  isAppointmentDateTimeInFuture,
   isSlotAvailableForDuration,
   listAvailableSlots,
+  parseAppointmentDateTime,
 } from "../utils/appointmentScheduling.js";
 import { sendBookingConfirmationEmail } from "../services/appointmentReminderService.js";
 const appointmentPatientSelect = {
@@ -109,6 +111,45 @@ const isLikelyE164PhoneNumber = (value) =>
 
 const createAppointmentResponseToken = () =>
   crypto.randomBytes(24).toString("hex");
+
+const getAvailableSlotsForBranch = async ({
+  clinicId,
+  branchId,
+  date,
+  duration,
+  appointmentId,
+}) => {
+  const day = new Date(date);
+  if (Number.isNaN(day.getTime())) return [];
+
+  const startOfDay = new Date(day);
+  startOfDay.setHours(0, 0, 0, 0);
+  const endOfDay = new Date(day);
+  endOfDay.setHours(23, 59, 59, 999);
+
+  const booked = await prisma.appointment.findMany({
+    where: {
+      patient: { clinicId, branchId, isDeleted: false },
+      appointmentDate: {
+        gte: startOfDay,
+        lte: endOfDay,
+      },
+      status: { not: "cancelled" },
+    },
+    select: {
+      id: true,
+      timeSlot: true,
+      duration: true,
+      status: true,
+    },
+  });
+
+  return listAvailableSlots(
+    booked,
+    Number(duration) || SLOT_MINUTES,
+    appointmentId || null,
+  );
+};
 
 const buildReminderUpdate = ({
   requestedReminderEnabled,
@@ -813,6 +854,7 @@ export const respondToAppointment = async (req, res) => {
     }
 
     let normalizedPreferredDate = null;
+    let preferredStart = null;
 
     if (action === "reschedule") {
       if (!preferredDate || !preferredTime) {
@@ -822,14 +864,23 @@ export const respondToAppointment = async (req, res) => {
         });
       }
 
-      normalizedPreferredDate = new Date(preferredDate);
-      if (Number.isNaN(normalizedPreferredDate.getTime())) {
+      const parsedPreferredDateTime = parseAppointmentDateTime(
+        preferredDate,
+        preferredTime,
+      );
+      if (!parsedPreferredDateTime) {
         return res.status(400).json({
-          message: "Preferred reschedule date is invalid.",
+          message: "Preferred reschedule date or time is invalid.",
         });
       }
 
-      normalizedPreferredDate.setHours(0, 0, 0, 0);
+      normalizedPreferredDate = parsedPreferredDateTime.date;
+      preferredStart = parsedPreferredDateTime.start;
+      if (!isAppointmentDateTimeInFuture(preferredStart)) {
+        return res.status(400).json({
+          message: "Please choose a future date and time for your reschedule request.",
+        });
+      }
     }
 
     const appointment = await prisma.appointment.findUnique({
@@ -888,6 +939,40 @@ export const respondToAppointment = async (req, res) => {
       return res.status(400).json({
         message: "This appointment is no longer open for patient confirmation.",
       });
+    }
+
+    if (
+      action === "reschedule" &&
+      preferredStart?.getTime() === appointmentStart.getTime()
+    ) {
+      return res.status(400).json({
+        message:
+          "Please choose a date and time different from your current appointment.",
+      });
+    }
+
+    if (action === "reschedule") {
+      const currentTime = new Date();
+      const availableSlots = await getAvailableSlotsForBranch({
+        clinicId: appointment.patient.clinicId,
+        branchId: appointment.patient.branchId,
+        date: normalizedPreferredDate,
+        duration: appointment.duration,
+        appointmentId: appointment.id,
+      });
+      const futureAvailableSlots = availableSlots.filter((slot) =>
+        isAppointmentDateTimeInFuture(
+          getAppointmentStartDateTime(normalizedPreferredDate, slot),
+          currentTime,
+        ),
+      );
+
+      if (!futureAvailableSlots.includes(preferredTime)) {
+        return res.status(400).json({
+          message:
+            "That time slot is no longer available. Please choose another available time.",
+        });
+      }
     }
 
     const nextConfirmationStatus =
@@ -983,6 +1068,83 @@ export const respondToAppointment = async (req, res) => {
   }
 };
 
+export const getPublicRescheduleSlots = async (req, res) => {
+  try {
+    const token = String(req.query?.token || "").trim();
+    const requestedDate = String(req.query?.date || "").trim();
+
+    if (!token) {
+      return res.status(400).json({ message: "Response token is required" });
+    }
+
+    const parsedDate = parseAppointmentDateTime(requestedDate, "00:00");
+    if (!parsedDate) {
+      return res.status(400).json({ message: "A valid date is required" });
+    }
+
+    const appointment = await prisma.appointment.findUnique({
+      where: { patientResponseToken: token },
+      select: {
+        id: true,
+        status: true,
+        patientConfirmationStatus: true,
+        appointmentDate: true,
+        timeSlot: true,
+        duration: true,
+        patient: {
+          select: {
+            clinicId: true,
+            branchId: true,
+            isDeleted: true,
+          },
+        },
+      },
+    });
+
+    if (!appointment || appointment.patient?.isDeleted) {
+      return res.status(404).json({ message: "Appointment not found" });
+    }
+
+    const currentAppointmentStart = getAppointmentStartDateTime(
+      appointment.appointmentDate,
+      appointment.timeSlot,
+    );
+    if (
+      appointment.status !== "scheduled" ||
+      appointment.patientConfirmationStatus !== "pending" ||
+      !isAppointmentDateTimeInFuture(currentAppointmentStart)
+    ) {
+      return res.status(400).json({
+        message: "This appointment is no longer open for patient confirmation.",
+      });
+    }
+
+    const availableSlots = await getAvailableSlotsForBranch({
+      clinicId: appointment.patient.clinicId,
+      branchId: appointment.patient.branchId,
+      date: parsedDate.date,
+      duration: appointment.duration,
+      appointmentId: appointment.id,
+    });
+    const now = new Date();
+    const futureAvailableSlots = availableSlots.filter((slot) => {
+      const slotStart = getAppointmentStartDateTime(parsedDate.date, slot);
+      return (
+        isAppointmentDateTimeInFuture(slotStart, now) &&
+        slotStart?.getTime() !== currentAppointmentStart.getTime()
+      );
+    });
+
+    return res.json({
+      availableSlots: futureAvailableSlots,
+      date: requestedDate,
+    });
+  } catch (error) {
+    console.error("Get public reschedule slots error:", error.message);
+    return res.status(500).json({ message: "Server error" });
+  }
+};
+
 export const getAvailableSlots = async (req, res) => {
   try {
     const { date, duration, appointmentId } = req.query;
@@ -991,34 +1153,13 @@ export const getAvailableSlots = async (req, res) => {
       return res.status(400).json({ message: "Date required" });
     }
 
-    const day = new Date(date);
-    const startOfDay = new Date(day);
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(day);
-    endOfDay.setHours(23, 59, 59, 999);
-
-    const booked = await prisma.appointment.findMany({
-      where: {
-        patient: { clinicId: req.user.clinicId, branchId: req.user.branchId, isDeleted: false },
-        appointmentDate: {
-          gte: startOfDay,
-          lte: endOfDay,
-        },
-        status: { not: "cancelled" },
-      },
-      select: {
-        id: true,
-        timeSlot: true,
-        duration: true,
-        status: true,
-      },
+    const availableSlots = await getAvailableSlotsForBranch({
+      clinicId: req.user.clinicId,
+      branchId: req.user.branchId,
+      date,
+      duration,
+      appointmentId,
     });
-
-    const availableSlots = listAvailableSlots(
-      booked,
-      Number(duration) || SLOT_MINUTES,
-      appointmentId || null,
-    );
 
     res.json({ availableSlots, date });
   } catch (error) {

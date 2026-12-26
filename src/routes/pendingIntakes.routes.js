@@ -9,7 +9,9 @@ import { toEncryptedPatientData } from "../utils/patientCrypto.js";
 import {
   SLOT_MINUTES,
   getAppointmentStartDateTime,
+  isAppointmentDateTimeInFuture,
   isSlotAvailableForDuration,
+  parseAppointmentDateTime,
 } from "../utils/appointmentScheduling.js";
 import {
   hasReminderAccess,
@@ -162,6 +164,21 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
       });
     }
 
+    let assignedSlot = null;
+    if (assignedDate && assignedTime) {
+      assignedSlot = parseAppointmentDateTime(assignedDate, assignedTime);
+      if (!assignedSlot) {
+        return res.status(400).json({
+          message: "Assigned appointment date or time is invalid.",
+        });
+      }
+      if (!isAppointmentDateTimeInFuture(assignedSlot.start)) {
+        return res.status(400).json({
+          message: "Assigned appointment date and time must be in the future.",
+        });
+      }
+    }
+
     let result = null;
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -190,6 +207,17 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
           ) {
             const error = new Error("Pending intake not found or already processed.");
             error.statusCode = 404;
+            throw error;
+          }
+
+          if (
+            assignedSlot &&
+            !isAppointmentDateTimeInFuture(assignedSlot.start)
+          ) {
+            const error = new Error(
+              "Assigned appointment date and time must be in the future.",
+            );
+            error.statusCode = 400;
             throw error;
           }
 
@@ -264,6 +292,14 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
             ) {
               const error = new Error(
                 "That appointment time is no longer available. Please choose another slot.",
+              );
+              error.statusCode = 400;
+              throw error;
+            }
+
+            if (!isAppointmentDateTimeInFuture(assignedSlot?.start)) {
+              const error = new Error(
+                "Assigned appointment date and time must be in the future.",
               );
               error.statusCode = 400;
               throw error;

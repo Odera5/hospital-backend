@@ -8,6 +8,7 @@ import {
   updateAppointment,
   deleteAppointment,
   getAvailableSlots,
+  getPublicRescheduleSlots,
   respondToAppointment,
 } from "../controllers/appointmentController.js";
 import { validateAppointmentCreate, validateAppointmentUpdate } from "../middleware/validators.js";
@@ -15,6 +16,7 @@ import { validateAppointmentCreate, validateAppointmentUpdate } from "../middlew
 const router = express.Router();
 
 router.post("/respond", respondToAppointment);
+router.get("/respond/available-slots", getPublicRescheduleSlots);
 
 // All routes require authentication
 router.use(verifyToken);

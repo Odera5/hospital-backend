@@ -55,6 +55,36 @@ export const getAppointmentStartDateTime = (appointmentDate, timeSlot) => {
   return date;
 };
 
+export const parseAppointmentDateTime = (dateValue, timeSlot) => {
+  const dateText = String(dateValue || "").trim();
+  const timeText = String(timeSlot || "").trim();
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(dateText) ||
+    !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(timeText)
+  ) {
+    return null;
+  }
+
+  const [year, month, day] = dateText.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+
+  date.setHours(0, 0, 0, 0);
+  const start = getAppointmentStartDateTime(date, timeText);
+  return start ? { date, start } : null;
+};
+
+export const isAppointmentDateTimeInFuture = (dateTime, now = new Date()) =>
+  dateTime instanceof Date &&
+  Number.isFinite(dateTime.getTime()) &&
+  dateTime > now;
+
 export const isSlotAvailableForDuration = (
   slot,
   duration,

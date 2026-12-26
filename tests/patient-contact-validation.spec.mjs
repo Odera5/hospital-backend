@@ -75,6 +75,26 @@ test("new patient creation requires a valid email while patient updates may omit
   assert.equal(localNumberUpdate.res.statusCode, 400);
 });
 
+test("patient creation and public intake reject ages below one year", async () => {
+  const patient = {
+    name: "Test Patient",
+    age: "0",
+    email: "patient@example.com",
+    phone: "+2348031234567",
+    address: "123 Main Street",
+  };
+  const patientResult = await runValidation(validatePatientCreate, patient);
+  assert.equal(patientResult.res.statusCode, 400);
+  assert.match(patientResult.res.payload.message, /age must be a whole number between 1 and 120/i);
+
+  const intakeResult = await runValidation(validatePublicIntake, {
+    ...patient,
+    submissionKey: "31ed315d-d3f5-4a2e-a82d-35a8034527ea",
+  });
+  assert.equal(intakeResult.res.statusCode, 400);
+  assert.match(intakeResult.res.payload.message, /age must be a whole number between 1 and 120/i);
+});
+
 test("new patient creation rejects a phone number like 000", async () => {
   const result = await runValidation(validatePatientCreate, {
     name: "Test Patient",
