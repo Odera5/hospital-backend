@@ -10,13 +10,17 @@ import {
 } from "../utils/subscriptionAccess.js";
 import {
   SLOT_MINUTES,
+  hasAppointmentScheduleChanged,
   getAppointmentStartDateTime,
   isAppointmentDateTimeInFuture,
   isSlotAvailableForDuration,
   listAvailableSlots,
   parseAppointmentDateTime,
 } from "../utils/appointmentScheduling.js";
-import { sendBookingConfirmationEmail } from "../services/appointmentReminderService.js";
+import {
+  sendAppointmentUpdatedEmail,
+  sendBookingConfirmationEmail,
+} from "../services/appointmentReminderService.js";
 const appointmentPatientSelect = {
   id: true,
   clinicId: true,
@@ -714,6 +718,9 @@ export const updateAppointment = async (req, res) => {
     const nextAppointmentDate = appointmentDate || appointment.appointmentDate;
     const nextTimeSlot = timeSlot || appointment.timeSlot;
     const nextStatus = status || appointment.status;
+    const hasDentistChanged =
+      dentistId !== undefined &&
+      (dentistId || null) !== (appointment.dentistId || null);
     const shouldReevaluateReminder =
       reminderEnabled !== undefined ||
       Boolean(appointmentDate) ||
@@ -723,7 +730,8 @@ export const updateAppointment = async (req, res) => {
       Boolean(appointmentDate) ||
       Boolean(timeSlot) ||
       appointmentType !== undefined ||
-      duration !== undefined;
+      duration !== undefined ||
+      hasDentistChanged;
     const nextReminderPreference =
       reminderEnabled !== undefined
         ? parseReminderEnabled(reminderEnabled)
@@ -770,6 +778,38 @@ export const updateAppointment = async (req, res) => {
         },
       },
     });
+
+    if (
+      updatedAppointment.status === "scheduled" &&
+      hasAppointmentScheduleChanged(appointment, updatedAppointment)
+    ) {
+      const updatedPatient = toDecryptedPatient(updatedAppointment.patient);
+      if (!updatedPatient?.email?.trim()) {
+        console.warn(
+          "Appointment schedule changed, but the patient has no email address for the update notice.",
+        );
+      } else if (!isEmailConfigured()) {
+        console.warn(
+          "Appointment schedule changed, but email delivery is not configured.",
+        );
+      } else {
+        sendAppointmentUpdatedEmail({
+          email: updatedPatient.email.trim(),
+          patientName: updatedPatient.name,
+          clinicName: clinic.name,
+          previousAppointmentDate: appointment.appointmentDate,
+          previousTimeSlot: appointment.timeSlot,
+          appointmentDate: updatedAppointment.appointmentDate,
+          timeSlot: updatedAppointment.timeSlot,
+          appointmentType: updatedAppointment.appointmentType,
+          duration: updatedAppointment.duration,
+          dentistName: updatedAppointment.dentist?.name,
+          responseToken: updatedAppointment.patientResponseToken,
+        }).catch((error) => {
+          console.error("Failed to send appointment update email:", error);
+        });
+      }
+    }
 
     await logAuditEvent(req, {
       action: "appointment.update",

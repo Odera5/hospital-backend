@@ -383,6 +383,81 @@ const buildBookingConfirmationEmailCopy = ({
   };
 };
 
+const buildAppointmentUpdatedEmailCopy = ({
+  patientName,
+  clinicName,
+  previousAppointmentDate,
+  previousTimeSlot,
+  appointmentDate,
+  timeSlot,
+  appointmentType,
+  duration,
+  dentistName,
+  responseToken,
+}) => {
+  const formatDate = (value) => {
+    const date = value instanceof Date ? value : new Date(value);
+    return date.toLocaleDateString("en-NG", {
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+  };
+  const previousDate = formatDate(previousAppointmentDate);
+  const updatedDate = formatDate(appointmentDate);
+  const { confirmUrl, rescheduleUrl } = buildReminderLinks(responseToken);
+  const safePatientName = escapeHtml(patientName || "there");
+  const safeClinicName = escapeHtml(clinicName || "Your clinic");
+  const safePreviousDate = escapeHtml(previousDate);
+  const safePreviousTime = escapeHtml(previousTimeSlot || "");
+  const safeUpdatedDate = escapeHtml(updatedDate);
+  const safeUpdatedTime = escapeHtml(timeSlot || "");
+  const safeType = escapeHtml(appointmentType || "Not specified");
+  const safeDuration = escapeHtml(String(duration || ""));
+  const safeDentistName = escapeHtml(dentistName || "Not assigned");
+
+  return {
+    subject: `Appointment Updated - ${clinicName || "Your Clinic"}`,
+    text: [
+      `Hello ${patientName || "there"},`,
+      "",
+      "Your appointment details have been updated by the clinic.",
+      "",
+      `Previous: ${previousDate} at ${previousTimeSlot || "Not specified"}`,
+      `New date: ${updatedDate}`,
+      `New time: ${timeSlot || "Not specified"}`,
+      `Appointment type: ${appointmentType || "Not specified"}`,
+      `Duration: ${duration || "Not specified"} minutes`,
+      `Provider: ${dentistName || "Not assigned"}`,
+      `Clinic: ${clinicName || "Your clinic"}`,
+      "",
+      `Confirm updated appointment: ${confirmUrl}`,
+      `Request reschedule: ${rescheduleUrl}`,
+    ].join("\n"),
+    html: `
+      <div style="font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; padding: 32px 16px;">
+        <div style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 18px; padding: 40px 32px; border: 1px solid #e2e8f0;">
+          <p style="margin: 0 0 10px; color: #0f766e; font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;">Appointment update</p>
+          <h1 style="margin: 0 0 16px; color: #0f172a; font-size: 26px; line-height: 1.2;">Your appointment details have changed</h1>
+          <p style="margin: 0 0 24px; color: #475569; font-size: 16px; line-height: 1.6;">Hello ${safePatientName}, the clinic updated your appointment. Please review the new details below.</p>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 16px; padding: 20px 22px; margin-bottom: 16px;">
+            <p style="margin: 0 0 8px; color: #64748b; font-size: 14px;"><strong>Previous:</strong> ${safePreviousDate} at ${safePreviousTime}</p>
+            <p style="margin: 0 0 8px; color: #0f172a; font-size: 15px;"><strong>Clinic:</strong> ${safeClinicName}</p>
+            <p style="margin: 0 0 8px; color: #0f172a; font-size: 15px;"><strong>New date:</strong> ${safeUpdatedDate}</p>
+            <p style="margin: 0 0 8px; color: #0f172a; font-size: 15px;"><strong>New time:</strong> ${safeUpdatedTime}</p>
+            <p style="margin: 0 0 8px; color: #0f172a; font-size: 15px;"><strong>Appointment:</strong> ${safeType} (${safeDuration} minutes)</p>
+            <p style="margin: 0; color: #0f172a; font-size: 15px;"><strong>Provider:</strong> ${safeDentistName}</p>
+          </div>
+          <p style="margin: 0 0 24px; color: #64748b; font-size: 14px; line-height: 1.6;">Please confirm the updated appointment or request another time if needed.</p>
+          <a href="${confirmUrl}" style="display: inline-block; background-color: #0f766e; color: #ffffff; text-decoration: none; padding: 14px 22px; border-radius: 12px; font-weight: 700; font-size: 14px;">Confirm updated appointment</a>
+          <a href="${rescheduleUrl}" style="display: inline-block; margin-left: 8px; background-color: #fff7ed; color: #c2410c; text-decoration: none; padding: 14px 22px; border-radius: 12px; font-weight: 700; font-size: 14px; border: 1px solid #fdba74;">Request reschedule</a>
+        </div>
+      </div>
+    `,
+  };
+};
+
 const sendReminderEmail = async ({
   email,
   patientName,
@@ -452,6 +527,45 @@ export const sendBookingConfirmationEmail = async ({
     timeSlot,
     responseToken,
   });
+
+  if (isResendConfigured()) {
+    const response = await fetchWithTimeout(RESEND_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: `CareChrome <${getSenderEmail()}>`,
+        to: [email],
+        subject,
+        text,
+        html,
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Resend API error: ${response.status} ${errorText}`);
+    }
+
+    return;
+  }
+
+  const transporter = await getTransporter();
+  await transporter.sendMail({
+    from: `"CareChrome" <${getSenderEmail()}>`,
+    to: email,
+    subject,
+    text,
+    html,
+  });
+};
+
+export const sendAppointmentUpdatedEmail = async (details) => {
+  const { email, ...copyOptions } = details;
+  const { subject, text, html } =
+    buildAppointmentUpdatedEmailCopy(copyOptions);
 
   if (isResendConfigured()) {
     const response = await fetchWithTimeout(RESEND_API_URL, {

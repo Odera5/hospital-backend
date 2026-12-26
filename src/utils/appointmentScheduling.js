@@ -85,6 +85,14 @@ export const isAppointmentDateTimeInFuture = (dateTime, now = new Date()) =>
   Number.isFinite(dateTime.getTime()) &&
   dateTime > now;
 
+export const hasAppointmentScheduleChanged = (previous, next) =>
+  new Date(previous?.appointmentDate).getTime() !==
+    new Date(next?.appointmentDate).getTime() ||
+  previous?.timeSlot !== next?.timeSlot ||
+  previous?.appointmentType !== next?.appointmentType ||
+  Number(previous?.duration) !== Number(next?.duration) ||
+  (previous?.dentistId || null) !== (next?.dentistId || null);
+
 export const isSlotAvailableForDuration = (
   slot,
   duration,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  hasAppointmentScheduleChanged,
   isAppointmentDateTimeInFuture,
   listAvailableSlots,
   parseAppointmentDateTime,
@@ -45,4 +46,59 @@ test("reschedule times use available 30-minute clinic slots", () => {
   assert.equal(slots.includes("09:30"), true);
   assert.equal(slots.includes("16:30"), true);
   assert.equal(slots.includes("17:00"), false);
+});
+
+test("appointment schedule changes detect meaningful changes but ignore notes", () => {
+  const appointment = {
+    appointmentDate: new Date("2027-01-15T00:00:00.000Z"),
+    timeSlot: "10:30",
+    appointmentType: "checkup",
+    duration: 30,
+    dentistId: null,
+    notes: "Original note",
+  };
+
+  assert.equal(hasAppointmentScheduleChanged(appointment, { ...appointment }), false);
+  assert.equal(
+    hasAppointmentScheduleChanged(appointment, {
+      ...appointment,
+      notes: "Updated note",
+    }),
+    false,
+  );
+  assert.equal(
+    hasAppointmentScheduleChanged(appointment, {
+      ...appointment,
+      timeSlot: "11:00",
+    }),
+    true,
+  );
+  assert.equal(
+    hasAppointmentScheduleChanged(appointment, {
+      ...appointment,
+      appointmentDate: new Date("2027-01-16T00:00:00.000Z"),
+    }),
+    true,
+  );
+  assert.equal(
+    hasAppointmentScheduleChanged(appointment, {
+      ...appointment,
+      appointmentType: "cleaning",
+    }),
+    true,
+  );
+  assert.equal(
+    hasAppointmentScheduleChanged(appointment, {
+      ...appointment,
+      duration: 60,
+    }),
+    true,
+  );
+  assert.equal(
+    hasAppointmentScheduleChanged(appointment, {
+      ...appointment,
+      dentistId: "dentist-1",
+    }),
+    true,
+  );
 });
