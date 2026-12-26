@@ -126,6 +126,7 @@ test("public intake requires a normalized international phone number", async () 
     submissionKey: "31ed315d-d3f5-4a2e-a82d-35a8034527ea",
     name: "Test Patient",
     age: "25",
+    email: "patient@example.com",
     phone: "08031234567",
     address: "123 Main Street",
   };
@@ -133,4 +134,18 @@ test("public intake requires a normalized international phone number", async () 
 
   assert.equal(result.res.statusCode, 400);
   assert.match(result.res.payload.message, /international phone number/i);
+});
+
+test("public intake requires a valid email address", async () => {
+  const intake = {
+    submissionKey: "31ed315d-d3f5-4a2e-a82d-35a8034527ea",
+    name: "Test Patient",
+    age: "25",
+    phone: "+2348031234567",
+    address: "123 Main Street",
+  };
+  const result = await runValidation(validatePublicIntake, intake);
+
+  assert.equal(result.res.statusCode, 400);
+  assert.match(result.res.payload.message, /Email is required/i);
 });

@@ -191,7 +191,14 @@ export const validatePublicIntake = [
   body("submissionKey").isUUID("4").withMessage("A valid submission key is required"),
   body("name").trim().notEmpty().withMessage("Name is required"),
   body("age").notEmpty().withMessage("Age is required").isInt({ min: 1, max: 120 }).withMessage("Age must be a whole number between 1 and 120"),
-  body("email").optional({ checkFalsy: true }).isEmail().withMessage("Invalid email address").normalizeEmail(),
+  body("email")
+    .trim()
+    .notEmpty()
+    .withMessage("Email is required")
+    .bail()
+    .isEmail()
+    .withMessage("Invalid email address")
+    .normalizeEmail(),
   body("gender").optional({ checkFalsy: true }).isIn(["male", "female", "other", "Not specified"]).withMessage("Gender must be male, female, other, or Not specified"),
   body("occupation").optional({ checkFalsy: true }).isString().isLength({ max: 120 }).withMessage("Occupation must be 120 characters or fewer"),
   body("phone")
