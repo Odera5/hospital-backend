@@ -32,6 +32,7 @@ const isPatientCardSequenceConflict = (error) =>
 const intakeAccessClinicSelect = {
   id: true,
   name: true,
+  country: true,
   logoUrl: true,
   brandColor: true,
   plan: true,

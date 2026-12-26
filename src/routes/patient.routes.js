@@ -19,8 +19,15 @@ import {
   toEncryptedPatientData,
 } from "../utils/patientCrypto.js";
 import { serializeRecord } from "../utils/serializers.js";
-import { generatePresignedUrl, deleteObjectFromS3 } from "../lib/s3.js";
-import { validatePatient } from "../middleware/validators.js";
+import {
+  generatePresignedUrl,
+  deleteObjectFromS3,
+  isR2Configured,
+} from "../lib/s3.js";
+import {
+  validatePatient,
+  validatePatientCreate,
+} from "../middleware/validators.js";
 import { getAccessiblePatientBranchIds } from "../utils/branchAccess.js";
 import { hasEnterpriseAccess } from "../utils/subscriptionAccess.js";
 import {
@@ -905,7 +912,7 @@ router.post(
   "/",
   protect,
   authorizeRoles("admin", "branch_manager", "doctor", "nurse"),
-  validatePatient,
+  validatePatientCreate,
   async (req, res) => {
     try {
       const name = normalizeText(req.body?.name);
@@ -1573,10 +1580,12 @@ router.put(
       );
 
       for (const name of removedNames) {
-        try {
-          await deleteObjectFromS3(`records/${name}`);
-        } catch (err) {
-          console.error("Failed to delete from S3:", err);
+        if (isR2Configured) {
+          try {
+            await deleteObjectFromS3(`records/${name}`);
+          } catch (err) {
+            console.error("Failed to delete from S3:", err);
+          }
         }
         const filePath = getLegacyRecordFilePath(name);
         if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
@@ -1623,10 +1632,14 @@ router.get(
       }
 
       let url;
-      try {
-        url = await generatePresignedUrl(`records/${fileName}`);
-      } catch (error) {
-        console.error("Failed to generate attachment URL:", error);
+      if (isR2Configured) {
+        try {
+          url = await generatePresignedUrl(`records/${fileName}`);
+        } catch (error) {
+          console.error("Failed to generate attachment URL:", error);
+        }
+      }
+      if (!url) {
         const filePath = getLegacyRecordFilePath(fileName);
         if (!fs.existsSync(filePath)) {
           return res.status(404).json({ message: "Attachment file not found" });

@@ -8,9 +8,12 @@ const accountId = process.env.R2_ACCOUNT_ID;
 const accessKeyId = process.env.R2_ACCESS_KEY_ID;
 const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
 export const bucketName = process.env.R2_BUCKET_NAME;
+export const isR2Configured = Boolean(
+  accountId && accessKeyId && secretAccessKey && bucketName,
+);
 
-if (!accountId || !accessKeyId || !secretAccessKey || !bucketName) {
-  console.warn("Missing Cloudflare R2 environment variables. File uploads to R2 might fail.");
+if (!isR2Configured) {
+  console.warn("Cloudflare R2 is not configured. Using local disk for uploads.");
 }
 
 export const s3Client = new S3Client({

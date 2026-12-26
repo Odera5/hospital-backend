@@ -3,6 +3,7 @@ import {
   checkDisposableEmail,
   validateEmailDomainWithMx,
 } from "../utils/disposableEmailBlocker.js";
+import { isValidInternationalPhoneNumber } from "../utils/contactValidation.js";
 
 // =========================
 // Generic Error Handler
@@ -107,14 +108,48 @@ export const validateBranchPayload = [
 // =========================
 // Patient validation
 // =========================
-export const validatePatient = [
+const patientValidationRules = ({ requireEmail = false } = {}) => [
   body("name").trim().notEmpty().withMessage("Name is required"),
   body("age").notEmpty().withMessage("Age is required").isInt({ min: 0, max: 120 }).withMessage("Age must be a number between 0 and 120"),
-  body("email").optional({ checkFalsy: true }).isEmail().withMessage("Invalid email address").normalizeEmail(),
+  ...(requireEmail
+    ? [
+        body("email")
+          .trim()
+          .notEmpty()
+          .withMessage("Email is required")
+          .bail()
+          .isEmail()
+          .withMessage("Invalid email address")
+          .normalizeEmail(),
+      ]
+    : [
+        body("email").optional({ checkFalsy: true }).isEmail().withMessage("Invalid email address").normalizeEmail(),
+      ]),
   body("gender").optional({ checkFalsy: true }).isIn(["male", "female", "other", "Not specified"]).withMessage("Gender must be male, female, other, or Not specified"),
   body("occupation").optional({ checkFalsy: true }).isString().isLength({ max: 120 }).withMessage("Occupation must be 120 characters or fewer"),
-  body("phone").trim().notEmpty().withMessage("Phone number is required").matches(/^[0-9+\-() ]*$/).withMessage("Phone contains invalid characters"),
+  body("phone")
+    .trim()
+    .notEmpty()
+    .withMessage("Phone number is required")
+    .bail()
+    .custom((value) => {
+      if (!isValidInternationalPhoneNumber(value)) {
+        throw new Error(
+          "Enter a valid international phone number in +country-code format",
+        );
+      }
+      return true;
+    }),
   body("address").trim().notEmpty().withMessage("Address is required").isString().withMessage("Address must be text"),
+];
+
+export const validatePatient = [
+  ...patientValidationRules(),
+  handleValidationErrors,
+];
+
+export const validatePatientCreate = [
+  ...patientValidationRules({ requireEmail: true }),
   handleValidationErrors,
 ];
 
@@ -159,7 +194,19 @@ export const validatePublicIntake = [
   body("email").optional({ checkFalsy: true }).isEmail().withMessage("Invalid email address").normalizeEmail(),
   body("gender").optional({ checkFalsy: true }).isIn(["male", "female", "other", "Not specified"]).withMessage("Gender must be male, female, other, or Not specified"),
   body("occupation").optional({ checkFalsy: true }).isString().isLength({ max: 120 }).withMessage("Occupation must be 120 characters or fewer"),
-  body("phone").trim().notEmpty().withMessage("Phone number is required").matches(/^[0-9+\-() ]*$/).withMessage("Phone contains invalid characters"),
+  body("phone")
+    .trim()
+    .notEmpty()
+    .withMessage("Phone number is required")
+    .bail()
+    .custom((value) => {
+      if (!isValidInternationalPhoneNumber(value)) {
+        throw new Error(
+          "Enter a valid international phone number in +country-code format",
+        );
+      }
+      return true;
+    }),
   body("address").trim().notEmpty().withMessage("Address is required").isString().withMessage("Address must be text"),
   body("preferredDate").optional({ checkFalsy: true }).isISO8601().withMessage("Invalid date format"),
   body("preferredTime").optional({ checkFalsy: true }).isString(),
