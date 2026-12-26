@@ -3,9 +3,13 @@ import { Prisma } from "@prisma/client";
 import crypto from "crypto";
 import { prisma } from "../lib/prisma.js";
 import { logAuditEvent } from "../services/auditLog.js";
+import { sendBookingConfirmationEmail } from "../services/appointmentReminderService.js";
 import { protect, authorizeRoles } from "../middleware/authorize.js";
 import { enforceSubscriptionState } from "../middleware/subscriptionStateGuard.js";
-import { toEncryptedPatientData } from "../utils/patientCrypto.js";
+import {
+  toDecryptedPatient,
+  toEncryptedPatientData,
+} from "../utils/patientCrypto.js";
 import {
   SLOT_MINUTES,
   getAppointmentStartDateTime,
@@ -190,6 +194,7 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
               clinic: {
                 select: {
                   id: true,
+                  name: true,
                   plan: true,
                   subscriptionEnds: true,
                   paystackSubscriptionStatus: true,
@@ -335,6 +340,7 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
           return {
             patient: createdPatient,
             appointment: createdAppointment,
+            clinicName: pendingIntake.clinic?.name,
           };
         });
         break;
@@ -348,6 +354,25 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
 
     if (!result?.patient) {
       throw new Error("Failed to approve intake request.");
+    }
+
+    if (result.appointment && isEmailConfigured()) {
+      const patient = toDecryptedPatient(result.patient);
+      if (patient?.email) {
+        sendBookingConfirmationEmail({
+          email: patient.email,
+          patientName: patient.name,
+          clinicName: result.clinicName,
+          appointmentDate: result.appointment.appointmentDate,
+          timeSlot: result.appointment.timeSlot,
+          responseToken: result.appointment.patientResponseToken,
+        }).catch((error) => {
+          console.error(
+            "Failed to send booking confirmation email for approved intake:",
+            error,
+          );
+        });
+      }
     }
 
     await logAuditEvent(req, {

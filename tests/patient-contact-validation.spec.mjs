@@ -95,6 +95,45 @@ test("patient creation and public intake reject ages below one year", async () =
   assert.match(intakeResult.res.payload.message, /age must be a whole number between 1 and 120/i);
 });
 
+test("patient creation, updates, and public intake reject invalid DOB ages", async () => {
+  const toDateInputValue = (date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const patient = {
+    name: "Test Patient",
+    age: "25",
+    email: "patient@example.com",
+    phone: "+2348031234567",
+    address: "123 Main Street",
+  };
+  const validations = [
+    validatePatientCreate,
+    validatePatient,
+    validatePublicIntake,
+  ];
+
+  for (const [dateOfBirth, message] of [
+    [toDateInputValue(tomorrow), /date of birth cannot be in the future/i],
+    [toDateInputValue(yesterday), /patient must be at least 1 year old/i],
+  ]) {
+    for (const [index, validation] of validations.entries()) {
+      const result = await runValidation(validation, {
+        ...patient,
+        dateOfBirth,
+        ...(index === 2
+          ? { submissionKey: "31ed315d-d3f5-4a2e-a82d-35a8034527ea" }
+          : {}),
+      });
+
+      assert.equal(result.res.statusCode, 400);
+      assert.match(result.res.payload.message, message);
+    }
+  }
+});
+
 test("new patient creation rejects a phone number like 000", async () => {
   const result = await runValidation(validatePatientCreate, {
     name: "Test Patient",

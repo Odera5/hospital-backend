@@ -108,9 +108,52 @@ export const validateBranchPayload = [
 // =========================
 // Patient validation
 // =========================
+const validateDateOfBirth = () =>
+  body("dateOfBirth")
+    .optional({ checkFalsy: true })
+    .custom((value) => {
+      const dateValue = String(value).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
+        throw new Error("Date of birth must be a valid date.");
+      }
+
+      const [year, month, day] = dateValue.split("-").map(Number);
+      const birthDate = new Date(year, month - 1, day);
+      if (
+        birthDate.getFullYear() !== year ||
+        birthDate.getMonth() !== month - 1 ||
+        birthDate.getDate() !== day
+      ) {
+        throw new Error("Date of birth must be a valid date.");
+      }
+
+      const today = new Date();
+      const todayValue = `${today.getFullYear()}-${String(
+        today.getMonth() + 1,
+      ).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+      if (dateValue > todayValue) {
+        throw new Error("Date of birth cannot be in the future.");
+      }
+
+      let age = today.getFullYear() - year;
+      const monthDifference = today.getMonth() - (month - 1);
+      if (
+        monthDifference < 0 ||
+        (monthDifference === 0 && today.getDate() < day)
+      ) {
+        age -= 1;
+      }
+      if (age < 1) {
+        throw new Error("Patient must be at least 1 year old.");
+      }
+
+      return true;
+    });
+
 const patientValidationRules = ({ requireEmail = false } = {}) => [
   body("name").trim().notEmpty().withMessage("Name is required"),
   body("age").notEmpty().withMessage("Age is required").isInt({ min: 1, max: 120 }).withMessage("Age must be a whole number between 1 and 120"),
+  validateDateOfBirth(),
   ...(requireEmail
     ? [
         body("email")
@@ -191,6 +234,7 @@ export const validatePublicIntake = [
   body("submissionKey").isUUID("4").withMessage("A valid submission key is required"),
   body("name").trim().notEmpty().withMessage("Name is required"),
   body("age").notEmpty().withMessage("Age is required").isInt({ min: 1, max: 120 }).withMessage("Age must be a whole number between 1 and 120"),
+  validateDateOfBirth(),
   body("email")
     .trim()
     .notEmpty()
