@@ -270,6 +270,7 @@ export const getAllAppointments = async (req, res) => {
       startDate,
       endDate,
       excludeStatuses,
+      sort,
       page: pageParam,
       limit: limitParam,
     } = req.query;
@@ -334,6 +335,97 @@ export const getAllAppointments = async (req, res) => {
     const page = parsePositiveInteger(pageParam, 1);
     const limit = Math.min(parsePositiveInteger(limitParam, 24), 100);
     const skip = (page - 1) * limit;
+
+    if (sort === "upcoming") {
+      const now = new Date();
+      const startOfToday = new Date(
+        Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()),
+      );
+      const startOfTomorrow = new Date(
+        Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + 1),
+      );
+      const endOfToday = new Date(startOfTomorrow.getTime() - 1);
+      const currentTime = `${String(now.getHours()).padStart(2, "0")}:${String(
+        now.getMinutes(),
+      ).padStart(2, "0")}`;
+      const withTimeGroup = (conditions) => ({
+        ...where,
+        AND: [...(where.AND || []), { OR: conditions }],
+      });
+      const upcomingWhere = withTimeGroup([
+        { appointmentDate: { gt: endOfToday } },
+        {
+          AND: [
+            { appointmentDate: { gte: startOfToday, lte: endOfToday } },
+            { timeSlot: { gt: currentTime } },
+          ],
+        },
+      ]);
+      const pastWhere = withTimeGroup([
+        { appointmentDate: { lt: startOfToday } },
+        {
+          AND: [
+            { appointmentDate: { gte: startOfToday, lte: endOfToday } },
+            { timeSlot: { lte: currentTime } },
+          ],
+        },
+      ]);
+
+      const [upcomingTotal, total] = await Promise.all([
+        prisma.appointment.count({ where: upcomingWhere }),
+        prisma.appointment.count({ where }),
+      ]);
+      const pastSkip = Math.max(0, skip - upcomingTotal);
+      const upcomingTake = Math.max(
+        0,
+        Math.min(limit, upcomingTotal - skip),
+      );
+      const pastTake = limit - upcomingTake;
+      const [upcomingAppointments, pastAppointments] = await Promise.all([
+        upcomingTake
+          ? prisma.appointment.findMany({
+              where: upcomingWhere,
+              include: {
+                patient: { select: appointmentPatientSelect },
+                dentist: { select: dentistSelect },
+              },
+              orderBy: [{ appointmentDate: "asc" }, { timeSlot: "asc" }],
+              skip,
+              take: upcomingTake,
+            })
+          : [],
+        pastTake
+          ? prisma.appointment.findMany({
+              where: pastWhere,
+              include: {
+                patient: { select: appointmentPatientSelect },
+                dentist: { select: dentistSelect },
+              },
+              orderBy: [{ appointmentDate: "desc" }, { timeSlot: "desc" }],
+              skip: pastSkip,
+              take: pastTake,
+            })
+          : [],
+      ]);
+      const appointments = [
+        ...upcomingAppointments,
+        ...pastAppointments,
+      ].map((appointment) =>
+        serializeAppointment({
+          ...appointment,
+          patientId: toDecryptedPatient(appointment.patient),
+          dentistId: appointment.dentist,
+        }),
+      );
+
+      return res.json({
+        data: appointments,
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      });
+    }
 
     const [appointments, total] = await Promise.all([
       prisma.appointment.findMany({
