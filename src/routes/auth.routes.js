@@ -1337,10 +1337,23 @@ router.patch(
 
       let assignedBranchIds = [];
       if (role !== "admin") {
+        let currentAssignedBranchIds = normalizeAssignedBranchIds(
+          existingUser.assignedBranchIds,
+        );
+        if (currentAssignedBranchIds.length === 0) {
+          const activeBranches = await getAllActiveClinicBranches(
+            req.user.clinicId,
+          );
+          const defaultBranch =
+            activeBranches.find((branch) => branch.isPrimary) ||
+            activeBranches[0];
+          currentAssignedBranchIds = defaultBranch ? [defaultBranch.id] : [];
+        }
+
         const branchAssignment = await resolveValidAssignedBranchIds({
           clinicId: req.user.clinicId,
           role,
-          assignedBranchIds: req.body?.assignedBranchIds,
+          assignedBranchIds: currentAssignedBranchIds,
         });
         if (branchAssignment.error) {
           return res.status(branchAssignment.error.status).json({
@@ -1796,6 +1809,15 @@ router.delete(
 );
 
 // PUT /api/auth/profile - Update logged-in user profile details (name, dateOfBirth, and avatarUrl)
+router.get("/me", protect, (req, res) => {
+  res.json({
+    user: {
+      id: req.user.id,
+      canAccessBilling: Boolean(req.user.canAccessBilling),
+    },
+  });
+});
+
 router.put("/profile", protect, async (req, res) => {
   try {
     const name = req.body?.name?.trim();
