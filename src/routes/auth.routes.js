@@ -1862,7 +1862,10 @@ router.post("/login", ...loginLimiter, validateLogin, async (req, res) => {
     if (!user.isActive) {
       return res
         .status(403)
-        .json({ message: "Your staff account has been deactivated" });
+        .json({
+          message: "Your staff account has been suspended.",
+          errorCode: "ACCOUNT_SUSPENDED",
+        });
     }
     if (!user.emailVerified) {
       return res.status(403).json({
@@ -2070,13 +2073,19 @@ router.post("/refresh-token", async (req, res) => {
     const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
     const user = await getUserById(decoded.id);
 
-    if (!user || user.refreshToken !== refreshToken) {
+    if (!user) {
       return res.status(403).json({ message: "Invalid refresh token" });
     }
     if (!user.isActive) {
       return res
         .status(403)
-        .json({ message: "Your staff account has been deactivated" });
+        .json({
+          message: "Your staff account has been suspended.",
+          errorCode: "ACCOUNT_SUSPENDED",
+        });
+    }
+    if (user.refreshToken !== refreshToken) {
+      return res.status(403).json({ message: "Invalid refresh token" });
     }
     if (!user.emailVerified) {
       return res.status(403).json({

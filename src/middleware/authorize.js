@@ -56,7 +56,10 @@ export const protect = async (req, res, next) => {
 
     if (!user) return res.status(401).json({ message: "User not found" });
     if (!user.isActive) {
-      return res.status(403).json({ message: "Your staff account has been deactivated" });
+      return res.status(403).json({
+        message: "Your staff account has been suspended.",
+        errorCode: "ACCOUNT_SUSPENDED",
+      });
     }
     if (!user.emailVerified) {
       return res.status(403).json({
