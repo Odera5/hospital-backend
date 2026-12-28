@@ -56,6 +56,7 @@ import {
   serializeBranch,
   STAFF_BRANCH_ACCESS_MESSAGE,
 } from "../utils/branchAccess.js";
+import { isValidAppointmentHours } from "../utils/appointmentScheduling.js";
 
 const router = express.Router();
 const STAFF_ROLES = ["admin", "branch_manager", "doctor", "nurse"];
@@ -187,6 +188,10 @@ const serializeClinic = (clinic) =>
         reminderOffsets: Array.isArray(clinic.reminderOffsets)
           ? clinic.reminderOffsets
           : [1440, 120],
+        appointmentOpeningTime:
+          clinic.appointmentOpeningTime || "09:00",
+        appointmentClosingTime:
+          clinic.appointmentClosingTime || "17:00",
         subscriptionEnds: clinic.subscriptionEnds || null,
         paystackCustomerCode: clinic.paystackCustomerCode || null,
         paystackPlanCode: clinic.paystackPlanCode || null,
@@ -485,6 +490,44 @@ router.put(
             ),
           ).sort((a, b) => b - a)
         : [1440, 120];
+      let appointmentHoursUpdate = {};
+      const hasOpeningTime = req.body?.appointmentOpeningTime !== undefined;
+      const hasClosingTime = req.body?.appointmentClosingTime !== undefined;
+      if (hasOpeningTime || hasClosingTime) {
+        const currentHours =
+          hasOpeningTime && hasClosingTime
+            ? null
+            : await prisma.clinic.findUnique({
+                where: { id: req.user.clinicId },
+                select: {
+                  appointmentOpeningTime: true,
+                  appointmentClosingTime: true,
+                },
+              });
+        const appointmentOpeningTime = hasOpeningTime
+          ? req.body.appointmentOpeningTime
+          : currentHours?.appointmentOpeningTime;
+        const appointmentClosingTime = hasClosingTime
+          ? req.body.appointmentClosingTime
+          : currentHours?.appointmentClosingTime;
+
+        if (
+          !isValidAppointmentHours(
+            appointmentOpeningTime,
+            appointmentClosingTime,
+          )
+        ) {
+          return res.status(400).json({
+            message:
+              "Clinic closing time must be at least 30 minutes after opening time.",
+          });
+        }
+
+        appointmentHoursUpdate = {
+          appointmentOpeningTime,
+          appointmentClosingTime,
+        };
+      }
       const procedurePresetPrices = normalizeProcedurePresetPrices(
         req.body?.procedurePresetPrices,
       );
@@ -522,6 +565,7 @@ router.put(
           logoUrl,
           brandColor,
           reminderOffsets,
+          ...appointmentHoursUpdate,
           procedurePresetPrices,
         },
       });

@@ -85,14 +85,59 @@ test("patient creation and public intake reject ages below one year", async () =
   };
   const patientResult = await runValidation(validatePatientCreate, patient);
   assert.equal(patientResult.res.statusCode, 400);
-  assert.match(patientResult.res.payload.message, /age must be a whole number between 1 and 120/i);
+  assert.match(patientResult.res.payload.message, /age must be a whole number between 1 and 150/i);
 
   const intakeResult = await runValidation(validatePublicIntake, {
     ...patient,
     submissionKey: "31ed315d-d3f5-4a2e-a82d-35a8034527ea",
   });
   assert.equal(intakeResult.res.statusCode, 400);
-  assert.match(intakeResult.res.payload.message, /age must be a whole number between 1 and 120/i);
+  assert.match(intakeResult.res.payload.message, /age must be a whole number between 1 and 150/i);
+});
+
+test("patient age validation accepts 150 and rejects ages above 150", async () => {
+  const patient = {
+    name: "Test Patient",
+    age: "150",
+    email: "patient@example.com",
+    phone: "+2348031234567",
+    address: "123 Main Street",
+  };
+  const validInputs = [
+    validatePatientCreate,
+    validatePatient,
+    validatePublicIntake,
+  ];
+
+  for (const validation of validInputs) {
+    const body = validation === validatePublicIntake
+      ? { ...patient, submissionKey: "31ed315d-d3f5-4a2e-a82d-35a8034527ea" }
+      : patient;
+    const result = await runValidation(validation, body);
+    assert.equal(result.res.statusCode, 200);
+  }
+
+  const tooOldPatient = { ...patient, age: "151" };
+  const invalidInputs = [
+    [validatePatientCreate, tooOldPatient],
+    [validatePatient, tooOldPatient],
+    [
+      validatePublicIntake,
+      {
+        ...tooOldPatient,
+        submissionKey: "31ed315d-d3f5-4a2e-a82d-35a8034527ea",
+      },
+    ],
+  ];
+
+  for (const [validation, body] of invalidInputs) {
+    const result = await runValidation(validation, body);
+    assert.equal(result.res.statusCode, 400);
+    assert.match(
+      result.res.payload.message,
+      /age must be a whole number between 1 and 150/i,
+    );
+  }
 });
 
 test("patient creation, updates, and public intake reject invalid DOB ages", async () => {

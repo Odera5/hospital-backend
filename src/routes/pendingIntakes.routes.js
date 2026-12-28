@@ -199,6 +199,8 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
                   subscriptionEnds: true,
                   paystackSubscriptionStatus: true,
                   paystackNextPaymentDate: true,
+                  appointmentOpeningTime: true,
+                  appointmentClosingTime: true,
                 },
               },
             },
@@ -293,6 +295,11 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
                 assignedTime,
                 SLOT_MINUTES,
                 dayAppointments,
+                null,
+                {
+                  openingTime: pendingIntake.clinic.appointmentOpeningTime,
+                  closingTime: pendingIntake.clinic.appointmentClosingTime,
+                },
               )
             ) {
               const error = new Error(

@@ -43,6 +43,8 @@ const intakeAccessClinicSelect = {
   subscriptionEnds: true,
   paystackSubscriptionStatus: true,
   paystackNextPaymentDate: true,
+  appointmentOpeningTime: true,
+  appointmentClosingTime: true,
 };
 
 const getActiveBranchForIntake = async ({ clinicId, branchId = "", accessToken = "" }) =>
@@ -259,6 +261,11 @@ router.get("/:clinicId/available-slots", async (req, res) => {
     const availableSlots = listAvailableSlots(
       booked,
       Number(duration) || SLOT_MINUTES,
+      null,
+      {
+        openingTime: clinic.appointmentOpeningTime,
+        closingTime: clinic.appointmentClosingTime,
+      },
     );
 
     res.json({ availableSlots, date });

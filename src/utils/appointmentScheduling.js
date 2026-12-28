@@ -1,23 +1,6 @@
-const WORKING_HOURS = [
-  "09:00",
-  "09:30",
-  "10:00",
-  "10:30",
-  "11:00",
-  "11:30",
-  "12:00",
-  "12:30",
-  "13:00",
-  "13:30",
-  "14:00",
-  "14:30",
-  "15:00",
-  "15:30",
-  "16:00",
-  "16:30",
-];
-
 export const SLOT_MINUTES = 30;
+export const DEFAULT_APPOINTMENT_OPENING_TIME = "09:00";
+export const DEFAULT_APPOINTMENT_CLOSING_TIME = "17:00";
 
 export const parseTimeSlotToMinutes = (value) => {
   if (typeof value !== "string" || !value.includes(":")) return null;
@@ -26,6 +9,52 @@ export const parseTimeSlotToMinutes = (value) => {
   if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
 
   return hours * 60 + minutes;
+};
+
+export const isValidAppointmentTime = (value) =>
+  typeof value === "string" &&
+  /^(?:[01]\d|2[0-3]):(?:00|30)$/.test(value);
+
+export const isValidAppointmentHours = (openingTime, closingTime) => {
+  if (
+    !isValidAppointmentTime(openingTime) ||
+    !isValidAppointmentTime(closingTime)
+  ) {
+    return false;
+  }
+
+  return (
+    parseTimeSlotToMinutes(closingTime) -
+      parseTimeSlotToMinutes(openingTime) >=
+    SLOT_MINUTES
+  );
+};
+
+export const getAppointmentTimeSlots = ({
+  openingTime = DEFAULT_APPOINTMENT_OPENING_TIME,
+  closingTime = DEFAULT_APPOINTMENT_CLOSING_TIME,
+} = {}) => {
+  if (!isValidAppointmentHours(openingTime, closingTime)) {
+    throw new Error(
+      "Clinic appointment hours must use 30-minute increments and include at least one 30-minute slot.",
+    );
+  }
+
+  const openingMinutes = parseTimeSlotToMinutes(openingTime);
+  const closingMinutes = parseTimeSlotToMinutes(closingTime);
+  const slots = [];
+
+  for (
+    let minutes = openingMinutes;
+    minutes + SLOT_MINUTES <= closingMinutes;
+    minutes += SLOT_MINUTES
+  ) {
+    const hours = String(Math.floor(minutes / 60)).padStart(2, "0");
+    const slotMinutes = String(minutes % 60).padStart(2, "0");
+    slots.push(`${hours}:${slotMinutes}`);
+  }
+
+  return slots;
 };
 
 const rangesOverlap = (startA, endA, startB, endB) =>
@@ -98,19 +127,17 @@ export const isSlotAvailableForDuration = (
   duration,
   appointments,
   excludedId = null,
+  clinicHours = {},
 ) => {
   const candidateRange = getAppointmentRange(slot, duration);
   if (!candidateRange) return false;
 
-  const workingDayStart = parseTimeSlotToMinutes(WORKING_HOURS[0]);
-  const workingDayEnd =
-    parseTimeSlotToMinutes(WORKING_HOURS[WORKING_HOURS.length - 1]) +
-    SLOT_MINUTES;
+  const workingSlots = getAppointmentTimeSlots(clinicHours);
+  const workingDayEnd = parseTimeSlotToMinutes(
+    clinicHours.closingTime || DEFAULT_APPOINTMENT_CLOSING_TIME,
+  );
 
-  if (
-    candidateRange.start < workingDayStart ||
-    candidateRange.end > workingDayEnd
-  ) {
+  if (!workingSlots.includes(slot) || candidateRange.end > workingDayEnd) {
     return false;
   }
 
@@ -134,7 +161,18 @@ export const isSlotAvailableForDuration = (
   });
 };
 
-export const listAvailableSlots = (appointments, duration, excludedId = null) =>
-  WORKING_HOURS.filter((slot) =>
-    isSlotAvailableForDuration(slot, duration, appointments, excludedId),
+export const listAvailableSlots = (
+  appointments,
+  duration,
+  excludedId = null,
+  clinicHours = {},
+) =>
+  getAppointmentTimeSlots(clinicHours).filter((slot) =>
+    isSlotAvailableForDuration(
+      slot,
+      duration,
+      appointments,
+      excludedId,
+      clinicHours,
+    ),
   );

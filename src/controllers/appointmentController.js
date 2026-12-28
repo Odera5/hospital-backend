@@ -116,6 +116,23 @@ const isLikelyE164PhoneNumber = (value) =>
 const createAppointmentResponseToken = () =>
   crypto.randomBytes(24).toString("hex");
 
+const getClinicAppointmentHours = async (clinicId) => {
+  const clinic = await prisma.clinic.findUnique({
+    where: { id: clinicId },
+    select: {
+      appointmentOpeningTime: true,
+      appointmentClosingTime: true,
+    },
+  });
+
+  if (!clinic) return null;
+
+  return {
+    openingTime: clinic.appointmentOpeningTime,
+    closingTime: clinic.appointmentClosingTime,
+  };
+};
+
 const getAvailableSlotsForBranch = async ({
   clinicId,
   branchId,
@@ -147,11 +164,14 @@ const getAvailableSlotsForBranch = async ({
       status: true,
     },
   });
+  const clinicHours = await getClinicAppointmentHours(clinicId);
+  if (!clinicHours) return [];
 
   return listAvailableSlots(
     booked,
     Number(duration) || SLOT_MINUTES,
     appointmentId || null,
+    clinicHours,
   );
 };
 
@@ -544,6 +564,8 @@ export const createAppointment = async (req, res) => {
         subscriptionEnds: true,
         paystackSubscriptionStatus: true,
         paystackNextPaymentDate: true,
+        appointmentOpeningTime: true,
+        appointmentClosingTime: true,
       },
     });
 
@@ -597,6 +619,11 @@ export const createAppointment = async (req, res) => {
         timeSlot,
         Number(duration) || SLOT_MINUTES,
         dayAppointments,
+        null,
+        {
+          openingTime: clinic.appointmentOpeningTime,
+          closingTime: clinic.appointmentClosingTime,
+        },
       )
     ) {
       return res.status(400).json({ message: "Time slot already booked" });
@@ -794,6 +821,12 @@ export const updateAppointment = async (req, res) => {
           status: true,
         },
       });
+      const clinicHours = await getClinicAppointmentHours(
+        req.user.clinicId,
+      );
+      if (!clinicHours) {
+        return res.status(404).json({ message: "Clinic not found" });
+      }
 
       if (
         !isSlotAvailableForDuration(
@@ -801,6 +834,7 @@ export const updateAppointment = async (req, res) => {
           Number(duration) || appointment.duration || SLOT_MINUTES,
           dayAppointments,
           appointment.id,
+          clinicHours,
         )
       ) {
         return res.status(400).json({ message: "Time slot already booked" });

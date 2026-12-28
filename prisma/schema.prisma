@@ -141,6 +141,8 @@ model Clinic {
   intakeEnabled                  Boolean                     @default(false)
   intakePublicToken              String?                     @unique
   reminderOffsets                Int[]                       @default([1440, 120])
+  appointmentOpeningTime         String                      @default("09:00")
+  appointmentClosingTime         String                      @default("17:00")
   paystackCustomerCode           String?
   paystackPlanCode               String?
   paystackSubscriptionCode       String?

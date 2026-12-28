@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  getAppointmentTimeSlots,
   hasAppointmentScheduleChanged,
   isAppointmentDateTimeInFuture,
+  isSlotAvailableForDuration,
+  isValidAppointmentHours,
   listAvailableSlots,
   parseAppointmentDateTime,
 } from "../src/utils/appointmentScheduling.js";
@@ -46,6 +49,44 @@ test("reschedule times use available 30-minute clinic slots", () => {
   assert.equal(slots.includes("09:30"), true);
   assert.equal(slots.includes("16:30"), true);
   assert.equal(slots.includes("17:00"), false);
+});
+
+test("clinic opening and closing times control offered slots and durations", () => {
+  const clinicHours = { openingTime: "10:30", closingTime: "14:00" };
+
+  assert.deepEqual(getAppointmentTimeSlots(clinicHours), [
+    "10:30",
+    "11:00",
+    "11:30",
+    "12:00",
+    "12:30",
+    "13:00",
+    "13:30",
+  ]);
+  assert.equal(isValidAppointmentHours("10:00", "10:30"), true);
+  assert.equal(isValidAppointmentHours("10:00", "10:15"), false);
+  assert.equal(isValidAppointmentHours("14:00", "10:00"), false);
+  assert.equal(
+    isSlotAvailableForDuration("10:15", 30, [], null, clinicHours),
+    false,
+  );
+  assert.equal(
+    isSlotAvailableForDuration("13:30", 60, [], null, clinicHours),
+    false,
+  );
+  assert.equal(
+    isSlotAvailableForDuration("13:00", 60, [], null, clinicHours),
+    true,
+  );
+  assert.deepEqual(listAvailableSlots([], 30, null, clinicHours), [
+    "10:30",
+    "11:00",
+    "11:30",
+    "12:00",
+    "12:30",
+    "13:00",
+    "13:30",
+  ]);
 });
 
 test("appointment schedule changes detect meaningful changes but ignore notes", () => {

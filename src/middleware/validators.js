@@ -4,6 +4,7 @@ import {
   validateEmailDomainWithMx,
 } from "../utils/disposableEmailBlocker.js";
 import { isValidInternationalPhoneNumber } from "../utils/contactValidation.js";
+import { isValidAppointmentTime } from "../utils/appointmentScheduling.js";
 
 // =========================
 // Generic Error Handler
@@ -89,6 +90,14 @@ export const validateClinicProfileUpdate = [
   body("clinicCity").optional({ checkFalsy: true }).isString(),
   body("clinicAddress").optional({ checkFalsy: true }).isString(),
   body("contactPerson").optional({ checkFalsy: true }).isString(),
+  body("appointmentOpeningTime")
+    .optional()
+    .custom(isValidAppointmentTime)
+    .withMessage("Opening time must use 30-minute increments."),
+  body("appointmentClosingTime")
+    .optional()
+    .custom(isValidAppointmentTime)
+    .withMessage("Closing time must use 30-minute increments."),
   body("reminderOffsets").optional().isArray(),
   body("reminderOffsets.*").optional().isInt({ min: 1 }),
   handleValidationErrors,
@@ -152,7 +161,7 @@ const validateDateOfBirth = () =>
 
 const patientValidationRules = ({ requireEmail = false } = {}) => [
   body("name").trim().notEmpty().withMessage("Name is required"),
-  body("age").notEmpty().withMessage("Age is required").isInt({ min: 1, max: 120 }).withMessage("Age must be a whole number between 1 and 120"),
+  body("age").notEmpty().withMessage("Age is required").isInt({ min: 1, max: 150 }).withMessage("Age must be a whole number between 1 and 150"),
   validateDateOfBirth(),
   ...(requireEmail
     ? [
@@ -233,7 +242,7 @@ export const validateAppointmentUpdate = [
 export const validatePublicIntake = [
   body("submissionKey").isUUID("4").withMessage("A valid submission key is required"),
   body("name").trim().notEmpty().withMessage("Name is required"),
-  body("age").notEmpty().withMessage("Age is required").isInt({ min: 1, max: 120 }).withMessage("Age must be a whole number between 1 and 120"),
+  body("age").notEmpty().withMessage("Age is required").isInt({ min: 1, max: 150 }).withMessage("Age must be a whole number between 1 and 150"),
   validateDateOfBirth(),
   body("email")
     .trim()
