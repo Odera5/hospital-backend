@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma.js";
+import { getResendIdempotencyKey } from "../utils/resendIdempotency.js";
 import { toDecryptedPatient } from "../utils/patientCrypto.js";
 import {
   hasReminderAccess,
@@ -474,20 +475,21 @@ const sendReminderEmail = async ({
   });
 
   if (isResendConfigured()) {
+    const body = JSON.stringify({
+      from: `CareChrome <${getSenderEmail()}>`,
+      to: [email],
+      subject,
+      text,
+      html,
+    });
     const response = await fetchWithTimeout(RESEND_API_URL, {
       method: "POST",
       headers: {
-        "Idempotency-Key": idempotencyKey,
+        "Idempotency-Key": getResendIdempotencyKey(idempotencyKey, body),
         Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        from: `CareChrome <${getSenderEmail()}>`,
-        to: [email],
-        subject,
-        text,
-        html,
-      }),
+      body,
     });
 
     if (!response.ok) {
