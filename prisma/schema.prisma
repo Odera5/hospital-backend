@@ -249,6 +249,7 @@ model Appointment {
   reminderEnabled                Boolean   @default(false)
   reminderStatus                 String    @default("disabled")
   remindersSent                  Json      @default("[]")
+  remindersSkipped               Json      @default("[]")
   reminderLastSentAt             DateTime?
   reminderLastError              String    @default("")
   patientConfirmationStatus      String    @default("pending")
@@ -281,6 +282,7 @@ model AppointmentNotification {
   kind             String
   reminderOffset   Int
   appointmentStart DateTime
+  minutesUntilAppointment Int?
   status           String      @default("pending")
   attempts         Int         @default(0)
   nextAttemptAt    DateTime    @default(now())

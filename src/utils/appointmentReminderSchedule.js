@@ -1,14 +1,4 @@
 export const REMINDER_POLL_INTERVAL_MS = 15 * 1000;
-export const REMINDER_LATE_GRACE_PERIOD_MS = 10 * 60 * 1000;
-
-export const isReminderWithinGracePeriod = ({
-  offset,
-  timeUntilAppointmentMs,
-}) =>
-  Number.isFinite(timeUntilAppointmentMs) &&
-  timeUntilAppointmentMs > 0 &&
-  timeUntilAppointmentMs >=
-    Number(offset) * 60 * 1000 - REMINDER_LATE_GRACE_PERIOD_MS;
 
 export const getReminderTimeText = (minutesUntilAppointment) => {
   const minutes = Math.max(1, Math.ceil(Number(minutesUntilAppointment)));
@@ -37,33 +27,34 @@ export const getReminderTimeText = (minutesUntilAppointment) => {
     : `in ${dayText}`;
 };
 
-export const getDueReminderOffset = ({
+export const getDueReminderOffsets = ({
   offsets,
   remindersSent,
+  remindersSkipped,
   timeUntilAppointmentMs,
 }) => {
   if (!Number.isFinite(timeUntilAppointmentMs) || timeUntilAppointmentMs <= 0) {
-    return null;
+  return [];
   }
 
-  const sentOffsets = new Set(
-    (Array.isArray(remindersSent) ? remindersSent : []).map(Number),
+  const processedOffsets = new Set(
+  [
+    ...(Array.isArray(remindersSent) ? remindersSent : []),
+    ...(Array.isArray(remindersSkipped) ? remindersSkipped : []),
+  ].map(Number),
   );
 
-  return (
-    offsets
-      .map(Number)
-      .filter((offset) => Number.isFinite(offset) && offset > 0)
-      .sort((a, b) => b - a)
-      .find(
-        (offset) =>
-          !sentOffsets.has(offset) &&
-          isReminderWithinGracePeriod({
-            offset,
-            timeUntilAppointmentMs,
-          }) &&
-          timeUntilAppointmentMs <=
-            offset * 60 * 1000 + REMINDER_POLL_INTERVAL_MS,
-      ) ?? null
-  );
+  return offsets
+  .map(Number)
+  .filter((offset) => Number.isFinite(offset) && offset > 0)
+  .filter(
+    (offset) =>
+      !processedOffsets.has(offset) &&
+      timeUntilAppointmentMs <=
+        offset * 60 * 1000 + REMINDER_POLL_INTERVAL_MS,
+  )
+  .sort((a, b) => a - b);
 };
+
+export const getDueReminderOffset = (options) =>
+  getDueReminderOffsets(options)[0] ?? null;

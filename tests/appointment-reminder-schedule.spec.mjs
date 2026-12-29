@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getDueReminderOffset,
+  getDueReminderOffsets,
   getReminderTimeText,
-  isReminderWithinGracePeriod,
-  REMINDER_LATE_GRACE_PERIOD_MS,
   REMINDER_POLL_INTERVAL_MS,
 } from "../src/utils/appointmentReminderSchedule.js";
 
@@ -48,31 +47,41 @@ test("reminders are not queued before their scan window or after appointment tim
   );
 });
 
-test("overdue reminders are queued only within the 10-minute grace period", () => {
+test("overdue reminders are queued until the appointment starts", () => {
   assert.equal(
     getDueReminderOffset({
-      offsets: [30],
+      offsets: [25],
       remindersSent: [],
-      timeUntilAppointmentMs: 25 * 60 * 1000,
+      timeUntilAppointmentMs: 2 * 60 * 1000,
     }),
-    30,
+    25,
   );
   assert.equal(
     getDueReminderOffset({
-      offsets: [30],
+      offsets: [25],
       remindersSent: [],
-      timeUntilAppointmentMs:
-        20 * 60 * 1000 - 1,
+      timeUntilAppointmentMs: 0,
     }),
     null,
   );
-  assert.equal(
-    isReminderWithinGracePeriod({
-      offset: 30,
-      timeUntilAppointmentMs:
-        30 * 60 * 1000 - REMINDER_LATE_GRACE_PERIOD_MS,
+});
+
+test("one catch-up reminder selects the most recently due unsent offset", () => {
+  const dueOffsets = {
+    offsets: [25, 10, 5],
+    remindersSent: [],
+    timeUntilAppointmentMs: 2 * 60 * 1000,
+  };
+
+  assert.deepEqual(getDueReminderOffsets(dueOffsets), [5, 10, 25]);
+  assert.equal(getDueReminderOffset(dueOffsets), 5);
+  assert.deepEqual(
+    getDueReminderOffsets({
+      ...dueOffsets,
+      remindersSent: [5],
+      remindersSkipped: [25],
     }),
-    true,
+    [10],
   );
 });
 

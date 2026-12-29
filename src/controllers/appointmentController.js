@@ -251,6 +251,7 @@ const buildReminderUpdate = ({
   if (resetSchedule) {
     update.reminderLastSentAt = null;
     update.remindersSent = [];
+    update.remindersSkipped = [];
   }
 
   return update;

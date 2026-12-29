@@ -7,9 +7,8 @@ import {
 } from "../utils/subscriptionAccess.js";
 import { getAppointmentStartDateTime } from "../utils/appointmentScheduling.js";
 import {
-  getDueReminderOffset,
+  getDueReminderOffsets,
   getReminderTimeText,
-  isReminderWithinGracePeriod,
   REMINDER_POLL_INTERVAL_MS,
 } from "../utils/appointmentReminderSchedule.js";
 import { notifyAdminOperationalIssue } from "./platformAlertService.js";
@@ -683,19 +682,31 @@ const queueReminderDeliveries = async ({
   appointmentStart,
   offset,
   channels,
+  skippedOffsets,
 }) => {
   const scheduledFor = appointmentStart.toISOString();
 
-  await prisma.appointmentNotification.createMany({
-    data: channels.map((channel) => ({
-      appointmentId: appointment.id,
-      dedupeKey: `reminder:${appointment.id}:${scheduledFor}:${offset}:${channel}`,
-      channel,
-      kind: "reminder",
-      reminderOffset: offset,
-      appointmentStart,
-    })),
-    skipDuplicates: true,
+  await prisma.$transaction(async (tx) => {
+    await tx.appointmentNotification.createMany({
+      data: channels.map((channel) => ({
+        appointmentId: appointment.id,
+        dedupeKey: `reminder:${appointment.id}:${scheduledFor}:${offset}:${channel}`,
+        channel,
+        kind: "reminder",
+        reminderOffset: offset,
+        appointmentStart,
+      })),
+      skipDuplicates: true,
+    });
+
+    if (skippedOffsets.length) {
+      await tx.$executeRaw`
+        UPDATE "Appointment"
+        SET "remindersSkipped" =
+          "remindersSkipped" || ${JSON.stringify(skippedOffsets)}::jsonb
+        WHERE "id" = ${appointment.id}
+      `;
+    }
   });
 };
 
@@ -716,6 +727,17 @@ const claimDueNotifications = () =>
     SET
       "status" = 'processing',
       "attempts" = notification."attempts" + 1,
+      "minutesUntilAppointment" = COALESCE(
+        notification."minutesUntilAppointment",
+        GREATEST(
+          1,
+          CEIL(
+            EXTRACT(EPOCH FROM (
+              notification."appointmentStart" - NOW()
+            )) / 60
+          )::INTEGER
+        )
+      ),
       "lockedUntil" = NOW() + (${NOTIFICATION_LEASE_MS} * INTERVAL '1 millisecond'),
       "updatedAt" = NOW()
     FROM due
@@ -728,7 +750,7 @@ const claimDueNotifications = () =>
       notification."kind",
       notification."reminderOffset",
       notification."appointmentStart",
-      notification."createdAt",
+      notification."minutesUntilAppointment",
       notification."attempts"
   `;
 
@@ -794,9 +816,16 @@ const updateReminderOffsetStatus = async (
     UPDATE "Appointment"
     SET
       "remindersSent" = CASE
-        WHEN "remindersSent" @> jsonb_build_array(${reminderOffset})
+        WHEN NOT ${sent}
+          OR "remindersSent" @> jsonb_build_array(${reminderOffset})
           THEN "remindersSent"
         ELSE "remindersSent" || jsonb_build_array(${reminderOffset})
+      END,
+      "remindersSkipped" = CASE
+        WHEN ${sent}
+          OR "remindersSkipped" @> jsonb_build_array(${reminderOffset})
+          THEN "remindersSkipped"
+        ELSE "remindersSkipped" || jsonb_build_array(${reminderOffset})
       END,
       "reminderStatus" = ${
         sent ? (errors.length ? "partial" : "sent") : "failed"
@@ -934,28 +963,6 @@ const deliverNotification = async (notification) => {
     return;
   }
 
-  if (
-    !isReminderWithinGracePeriod({
-      offset: notification.reminderOffset,
-      timeUntilAppointmentMs: appointmentStart.getTime() - now.getTime(),
-    })
-  ) {
-    await finishNotification(
-      notification,
-      "cancelled",
-      "The reminder delivery grace period has passed.",
-    );
-    return;
-  }
-
-  const minutesUntilAppointment = Math.max(
-    1,
-    Math.ceil(
-      (appointmentStart.getTime() -
-        new Date(notification.createdAt).getTime()) /
-        (60 * 1000),
-    ),
-  );
   const patient = toDecryptedPatient(appointment.patient);
   if (notification.channel === "email") {
     if (!patient?.email || !isEmailConfigured()) {
@@ -968,7 +975,7 @@ const deliverNotification = async (notification) => {
       clinicName: appointment.patient.clinic?.name,
       appointmentDate: appointmentStart,
       timeSlot: appointment.timeSlot,
-      minutesUntilAppointment,
+      minutesUntilAppointment: notification.minutesUntilAppointment,
       responseToken: appointment.patientResponseToken,
       idempotencyKey: notification.dedupeKey,
       timeZone: appointment.patient.clinic?.timeZone,
@@ -988,7 +995,7 @@ const deliverNotification = async (notification) => {
       clinicName: appointment.patient.clinic?.name,
       appointmentDate: appointmentStart,
       timeSlot: appointment.timeSlot,
-      minutesUntilAppointment,
+      minutesUntilAppointment: notification.minutesUntilAppointment,
       responseToken: appointment.patientResponseToken,
       timeZone: appointment.patient.clinic?.timeZone,
     });
@@ -1159,16 +1166,18 @@ export const processAppointmentReminders = async () => {
         .map(Number)
         .filter((n) => Number.isFinite(n) && n > 0)
         .sort((a, b) => b - a);
-      const targetOffset = getDueReminderOffset({
+      const dueOffsets = getDueReminderOffsets({
         offsets: clinicOffsets,
         remindersSent: appointment.remindersSent,
+        remindersSkipped: appointment.remindersSkipped,
         timeUntilAppointmentMs,
       });
 
-      if (!targetOffset) {
+      if (!dueOffsets.length) {
         continue;
       }
 
+      const [targetOffset, ...skippedOffsets] = dueOffsets;
       const channels = [];
       if (hasEmailTarget) channels.push("email");
       if (hasSmsTarget) channels.push("sms");
@@ -1178,6 +1187,7 @@ export const processAppointmentReminders = async () => {
         appointmentStart,
         offset: targetOffset,
         channels,
+        skippedOffsets,
       });
     }
   } catch (error) {
