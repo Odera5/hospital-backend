@@ -8,6 +8,8 @@ import {
 import { getAppointmentStartDateTime } from "../utils/appointmentScheduling.js";
 import {
   getDueReminderOffset,
+  getReminderTimeText,
+  isReminderWithinGracePeriod,
   REMINDER_POLL_INTERVAL_MS,
 } from "../utils/appointmentReminderSchedule.js";
 import { notifyAdminOperationalIssue } from "./platformAlertService.js";
@@ -191,18 +193,12 @@ const buildReminderLinks = (responseToken) => {
   };
 };
 
-const getTimeText = (minutes) => {
-  if (minutes < 60) return `in ${minutes} minutes`;
-  if (minutes < 1440) return `in ${Math.round(minutes / 60)} hours`;
-  return `in ${Math.round(minutes / 1440)} days`;
-};
-
 const buildReminderEmailCopy = ({
   patientName,
   clinicName,
   appointmentDate,
   timeSlot,
-  type,
+  minutesUntilAppointment,
   responseToken,
   timeZone,
 }) => {
@@ -214,7 +210,7 @@ const buildReminderEmailCopy = ({
     day: "numeric",
   });
   
-  const timeText = getTimeText(Number(type));
+  const timeText = getReminderTimeText(minutesUntilAppointment);
   const title = `Appointment Reminder: Coming up ${timeText}`;
   const intro = `This is a friendly reminder that you have an appointment coming up ${timeText}.`;
   const { confirmUrl, rescheduleUrl } = buildReminderLinks(responseToken);
@@ -277,7 +273,7 @@ const buildReminderSmsCopy = ({
   clinicName,
   appointmentDate,
   timeSlot,
-  type,
+  minutesUntilAppointment,
   responseToken,
   timeZone,
 }) => {
@@ -289,7 +285,7 @@ const buildReminderSmsCopy = ({
     day: "numeric",
   });
   
-  const timeText = getTimeText(Number(type));
+  const timeText = getReminderTimeText(minutesUntilAppointment);
   const intro = `Appointment reminder: your visit is coming up ${timeText}.`;
   
   const { confirmUrl, rescheduleUrl } = buildReminderLinks(responseToken);
@@ -459,7 +455,7 @@ const sendReminderEmail = async ({
   clinicName,
   appointmentDate,
   timeSlot,
-  type,
+  minutesUntilAppointment,
   responseToken,
   idempotencyKey,
   timeZone,
@@ -469,7 +465,7 @@ const sendReminderEmail = async ({
     clinicName,
     appointmentDate,
     timeSlot,
-    type,
+    minutesUntilAppointment,
     responseToken,
     timeZone,
   });
@@ -605,7 +601,7 @@ const sendReminderSms = async ({
   clinicName,
   appointmentDate,
   timeSlot,
-  type,
+  minutesUntilAppointment,
   responseToken,
   timeZone,
 }) => {
@@ -634,7 +630,7 @@ const sendReminderSms = async ({
       clinicName,
       appointmentDate,
       timeSlot,
-      type,
+      minutesUntilAppointment,
       responseToken,
       timeZone,
     }),
@@ -732,6 +728,7 @@ const claimDueNotifications = () =>
       notification."kind",
       notification."reminderOffset",
       notification."appointmentStart",
+      notification."createdAt",
       notification."attempts"
   `;
 
@@ -930,12 +927,35 @@ const deliverNotification = async (notification) => {
     return;
   }
 
-  if (appointmentStart <= new Date()) {
+  const now = new Date();
+  if (appointmentStart <= now) {
     await markReminderDisabled(appointment.id, "expired");
     await finishNotification(notification, "cancelled", "Appointment time has passed.");
     return;
   }
 
+  if (
+    !isReminderWithinGracePeriod({
+      offset: notification.reminderOffset,
+      timeUntilAppointmentMs: appointmentStart.getTime() - now.getTime(),
+    })
+  ) {
+    await finishNotification(
+      notification,
+      "cancelled",
+      "The reminder delivery grace period has passed.",
+    );
+    return;
+  }
+
+  const minutesUntilAppointment = Math.max(
+    1,
+    Math.ceil(
+      (appointmentStart.getTime() -
+        new Date(notification.createdAt).getTime()) /
+        (60 * 1000),
+    ),
+  );
   const patient = toDecryptedPatient(appointment.patient);
   if (notification.channel === "email") {
     if (!patient?.email || !isEmailConfigured()) {
@@ -948,7 +968,7 @@ const deliverNotification = async (notification) => {
       clinicName: appointment.patient.clinic?.name,
       appointmentDate: appointmentStart,
       timeSlot: appointment.timeSlot,
-      type: notification.reminderOffset,
+      minutesUntilAppointment,
       responseToken: appointment.patientResponseToken,
       idempotencyKey: notification.dedupeKey,
       timeZone: appointment.patient.clinic?.timeZone,
@@ -968,7 +988,7 @@ const deliverNotification = async (notification) => {
       clinicName: appointment.patient.clinic?.name,
       appointmentDate: appointmentStart,
       timeSlot: appointment.timeSlot,
-      type: notification.reminderOffset,
+      minutesUntilAppointment,
       responseToken: appointment.patientResponseToken,
       timeZone: appointment.patient.clinic?.timeZone,
     });
