@@ -4,11 +4,14 @@ import {
   hasReminderAccess,
   getReminderAccessRequiredMessage,
 } from "../utils/subscriptionAccess.js";
+import {
+  getDueReminderOffset,
+  REMINDER_POLL_INTERVAL_MS,
+} from "../utils/appointmentReminderSchedule.js";
 import { notifyAdminOperationalIssue } from "./platformAlertService.js";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 const TWILIO_API_BASE_URL = "https://api.twilio.com/2010-04-01";
-const REMINDER_POLL_INTERVAL_MS = 5 * 60 * 1000;
 const NOTIFICATION_POLL_INTERVAL_MS = 15 * 1000;
 const NOTIFICATION_MAX_ATTEMPTS = 8;
 const NOTIFICATION_BATCH_SIZE = 10;
@@ -1122,20 +1125,11 @@ export const processAppointmentReminders = async () => {
         .map(Number)
         .filter((n) => Number.isFinite(n) && n > 0)
         .sort((a, b) => b - a);
-      const remindersSent = Array.isArray(appointment.remindersSent) ? appointment.remindersSent : [];
-      
-      // Find the first matching offset that hasn't been sent and is due
-      let targetOffset = null;
-      for (const offset of clinicOffsets) {
-        if (
-          !remindersSent.includes(offset) && 
-          timeUntilAppointmentMs <= offset * 60 * 1000 + REMINDER_POLL_INTERVAL_MS && 
-          timeUntilAppointmentMs > 0
-        ) {
-           targetOffset = offset;
-           break; // Process one reminder at a time
-        }
-      }
+      const targetOffset = getDueReminderOffset({
+        offsets: clinicOffsets,
+        remindersSent: appointment.remindersSent,
+        timeUntilAppointmentMs,
+      });
 
       if (!targetOffset) {
         continue;
