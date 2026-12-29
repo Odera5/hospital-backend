@@ -3,7 +3,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { logAuditEvent } from "../services/auditLog.js";
 import { toEncryptedPatientData } from "../utils/patientCrypto.js";
-import { SLOT_MINUTES, listAvailableSlots } from "../utils/appointmentScheduling.js";
+import {
+  SLOT_MINUTES,
+  getAppointmentDateRange,
+  listAvailableSlots,
+} from "../utils/appointmentScheduling.js";
 import { publicIntakeLimiter } from "../middleware/rateLimit.js";
 import {
   hasActiveProAccess,
@@ -231,11 +235,10 @@ router.get("/:clinicId/available-slots", async (req, res) => {
       return res.status(clinic ? 403 : 404).json({ message: accessError });
     }
 
-    const day = new Date(date);
-    const startOfDay = new Date(day);
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(day);
-    endOfDay.setHours(23, 59, 59, 999);
+    const appointmentDateRange = getAppointmentDateRange(date);
+    if (!appointmentDateRange) {
+      return res.status(400).json({ message: "Invalid date" });
+    }
 
     const booked = await prisma.appointment.findMany({
       where: {
@@ -245,8 +248,8 @@ router.get("/:clinicId/available-slots", async (req, res) => {
           ...(isEnterprise ? { branchId: branch.id } : {}),
         },
         appointmentDate: {
-          gte: startOfDay,
-          lte: endOfDay,
+          gte: appointmentDateRange.start,
+          lte: appointmentDateRange.end,
         },
         status: { not: "cancelled" },
       },

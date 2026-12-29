@@ -4,6 +4,7 @@ import {
   hasReminderAccess,
   getReminderAccessRequiredMessage,
 } from "../utils/subscriptionAccess.js";
+import { getAppointmentStartDateTime } from "../utils/appointmentScheduling.js";
 import {
   getDueReminderOffset,
   REMINDER_POLL_INTERVAL_MS,
@@ -157,22 +158,6 @@ const getTransporter = async () => {
   return transporterPromise;
 };
 
-const getAppointmentStartDateTime = (appointmentDate, timeSlot) => {
-  const baseDate = new Date(appointmentDate);
-  if (Number.isNaN(baseDate.getTime())) return null;
-
-  const [hours, minutes] = String(timeSlot || "")
-    .split(":")
-    .map((value) => Number(value));
-
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-    return null;
-  }
-
-  baseDate.setHours(hours, minutes, 0, 0);
-  return baseDate;
-};
-
 const isLikelyE164PhoneNumber = (value) =>
   /^\+[1-9]\d{7,14}$/.test(String(value || "").trim());
 
@@ -218,8 +203,10 @@ const buildReminderEmailCopy = ({
   timeSlot,
   type,
   responseToken,
+  timeZone,
 }) => {
   const formattedDate = appointmentDate.toLocaleDateString("en-NG", {
+    timeZone,
     weekday: "long",
     year: "numeric",
     month: "long",
@@ -291,8 +278,10 @@ const buildReminderSmsCopy = ({
   timeSlot,
   type,
   responseToken,
+  timeZone,
 }) => {
   const formattedDate = appointmentDate.toLocaleDateString("en-NG", {
+    timeZone,
     weekday: "short",
     year: "numeric",
     month: "short",
@@ -323,6 +312,7 @@ const buildBookingConfirmationEmailCopy = ({
 }) => {
   const dateObj = appointmentDate instanceof Date ? appointmentDate : new Date(appointmentDate);
   const formattedDate = dateObj.toLocaleDateString("en-NG", {
+    timeZone: "UTC",
     weekday: "long",
     year: "numeric",
     month: "long",
@@ -401,6 +391,7 @@ const buildAppointmentUpdatedEmailCopy = ({
   const formatDate = (value) => {
     const date = value instanceof Date ? value : new Date(value);
     return date.toLocaleDateString("en-NG", {
+      timeZone: "UTC",
       weekday: "long",
       year: "numeric",
       month: "long",
@@ -470,6 +461,7 @@ const sendReminderEmail = async ({
   type,
   responseToken,
   idempotencyKey,
+  timeZone,
 }) => {
   const { subject, text, html } = buildReminderEmailCopy({
     patientName,
@@ -478,6 +470,7 @@ const sendReminderEmail = async ({
     timeSlot,
     type,
     responseToken,
+    timeZone,
   });
 
   if (isResendConfigured()) {
@@ -612,6 +605,7 @@ const sendReminderSms = async ({
   timeSlot,
   type,
   responseToken,
+  timeZone,
 }) => {
   const accountSid = process.env.TWILIO_ACCOUNT_SID?.trim();
   const authToken = process.env.TWILIO_AUTH_TOKEN?.trim();
@@ -640,6 +634,7 @@ const sendReminderSms = async ({
       timeSlot,
       type,
       responseToken,
+      timeZone,
     }),
   });
 
@@ -751,12 +746,22 @@ const updateReminderOffsetStatus = async (
       timeSlot: true,
       reminderEnabled: true,
       status: true,
+      patient: {
+        select: {
+          clinic: {
+            select: {
+              timeZone: true,
+            },
+          },
+        },
+      },
     },
   });
   const currentStart = appointment
     ? getAppointmentStartDateTime(
         appointment.appointmentDate,
         appointment.timeSlot,
+        appointment.patient?.clinic?.timeZone,
       )
     : null;
   if (
@@ -886,6 +891,7 @@ const deliverNotification = async (notification) => {
               subscriptionEnds: true,
               paystackSubscriptionStatus: true,
               paystackNextPaymentDate: true,
+              timeZone: true,
             },
           },
         },
@@ -901,6 +907,7 @@ const deliverNotification = async (notification) => {
   const appointmentStart = getAppointmentStartDateTime(
     appointment.appointmentDate,
     appointment.timeSlot,
+    appointment.patient?.clinic?.timeZone,
   );
   if (
     !appointmentStart ||
@@ -941,6 +948,7 @@ const deliverNotification = async (notification) => {
       type: notification.reminderOffset,
       responseToken: appointment.patientResponseToken,
       idempotencyKey: notification.dedupeKey,
+      timeZone: appointment.patient.clinic?.timeZone,
     });
   } else if (notification.channel === "sms") {
     if (
@@ -959,6 +967,7 @@ const deliverNotification = async (notification) => {
       timeSlot: appointment.timeSlot,
       type: notification.reminderOffset,
       responseToken: appointment.patientResponseToken,
+      timeZone: appointment.patient.clinic?.timeZone,
     });
   } else {
     throw new Error(`Unsupported appointment notification channel: ${notification.channel}`);
@@ -1044,6 +1053,7 @@ export const processAppointmentReminders = async () => {
                 paystackSubscriptionStatus: true,
                 paystackNextPaymentDate: true,
                 reminderOffsets: true,
+                timeZone: true,
               },
             },
           },
@@ -1058,6 +1068,7 @@ export const processAppointmentReminders = async () => {
       const appointmentStart = getAppointmentStartDateTime(
         appointment.appointmentDate,
         appointment.timeSlot,
+        clinic?.timeZone,
       );
 
       if (!appointmentStart) {

@@ -123,6 +123,7 @@ model Clinic {
   email                          String                      @unique
   phone                          String                      @default("")
   country                        String                      @default("")
+  timeZone                       String                      @default("Africa/Lagos")
   city                           String                      @default("")
   address                        String                      @default("")
   contactPerson                  String                      @default("")

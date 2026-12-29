@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DEFAULT_CLINIC_TIME_ZONE,
+  getAppointmentDateRange,
+  getAppointmentLocalDateTimeParts,
+  getAppointmentStartDateTime,
   getAppointmentTimeSlots,
   hasAppointmentScheduleChanged,
   isAppointmentDateTimeInFuture,
   isSlotAvailableForDuration,
   isValidAppointmentHours,
+  isValidAppointmentTimeZone,
   listAvailableSlots,
   parseAppointmentDateTime,
 } from "../src/utils/appointmentScheduling.js";
@@ -16,19 +21,17 @@ test("reschedule date and time must be strictly valid", () => {
   assert.equal(parseAppointmentDateTime("2026-12-26", "10:60"), null);
 });
 
-test("valid reschedule date and time parse to the selected local slot", () => {
+test("valid reschedule date and time parse in the clinic timezone", () => {
   const parsed = parseAppointmentDateTime("2027-01-15", "10:30");
 
   assert.ok(parsed);
-  assert.equal(parsed.date.getFullYear(), 2027);
-  assert.equal(parsed.date.getMonth(), 0);
-  assert.equal(parsed.date.getDate(), 15);
-  assert.equal(parsed.start.getHours(), 10);
-  assert.equal(parsed.start.getMinutes(), 30);
+  assert.equal(parsed.date.toISOString(), "2027-01-15T00:00:00.000Z");
+  assert.equal(parsed.start.toISOString(), "2027-01-15T09:30:00.000Z");
+  assert.equal(DEFAULT_CLINIC_TIME_ZONE, "Africa/Lagos");
 });
 
 test("reschedule requests reject times at or before now", () => {
-  const now = new Date(2026, 11, 26, 10, 30);
+  const now = new Date("2026-12-26T09:30:00.000Z");
   const past = parseAppointmentDateTime("2026-12-26", "10:00");
   const current = parseAppointmentDateTime("2026-12-26", "10:30");
   const future = parseAppointmentDateTime("2026-12-26", "11:00");
@@ -36,6 +39,57 @@ test("reschedule requests reject times at or before now", () => {
   assert.equal(isAppointmentDateTimeInFuture(past.start, now), false);
   assert.equal(isAppointmentDateTimeInFuture(current.start, now), false);
   assert.equal(isAppointmentDateTimeInFuture(future.start, now), true);
+});
+
+test("appointment wall times convert using each clinic timezone", () => {
+  assert.equal(
+    getAppointmentStartDateTime(
+      "2026-12-29",
+      "10:00",
+      "Africa/Lagos",
+    ).toISOString(),
+    "2026-12-29T09:00:00.000Z",
+  );
+  assert.equal(
+    getAppointmentStartDateTime(
+      "2026-01-15",
+      "10:00",
+      "America/New_York",
+    ).toISOString(),
+    "2026-01-15T15:00:00.000Z",
+  );
+  assert.equal(
+    getAppointmentStartDateTime(
+      "2026-03-08",
+      "02:30",
+      "America/New_York",
+    ),
+    null,
+  );
+  assert.equal(isValidAppointmentTimeZone("Africa/Lagos"), true);
+  assert.equal(isValidAppointmentTimeZone("Invalid/Timezone"), false);
+});
+
+test("reminder offsets follow the clinic's local appointment time", () => {
+  const appointmentStart = getAppointmentStartDateTime(
+    "2026-12-29",
+    "10:00",
+    "Africa/Lagos",
+  );
+  const reminderTime = new Date(appointmentStart.getTime() - 24 * 60 * 1000);
+
+  assert.equal(appointmentStart.toISOString(), "2026-12-29T09:00:00.000Z");
+  assert.deepEqual(
+    getAppointmentLocalDateTimeParts(reminderTime, "Africa/Lagos"),
+    { date: "2026-12-29", time: "09:36" },
+  );
+});
+
+test("appointment date ranges use UTC date-only boundaries", () => {
+  const range = getAppointmentDateRange("2026-12-29");
+
+  assert.equal(range.start.toISOString(), "2026-12-29T00:00:00.000Z");
+  assert.equal(range.end.toISOString(), "2026-12-29T23:59:59.999Z");
 });
 
 test("reschedule times use available 30-minute clinic slots", () => {

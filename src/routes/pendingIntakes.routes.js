@@ -12,6 +12,7 @@ import {
 } from "../utils/patientCrypto.js";
 import {
   SLOT_MINUTES,
+  getAppointmentDateRange,
   getAppointmentStartDateTime,
   isAppointmentDateTimeInFuture,
   isSlotAvailableForDuration,
@@ -71,7 +72,11 @@ const buildReminderUpdate = ({
   timeSlot,
 }) => {
   const hasClinicReminderAccess = hasReminderAccess(clinic);
-  const appointmentStart = getAppointmentStartDateTime(appointmentDate, timeSlot);
+  const appointmentStart = getAppointmentStartDateTime(
+    appointmentDate,
+    timeSlot,
+    clinic?.timeZone,
+  );
   const normalizedPatientEmail = String(patientEmail || "").trim();
   const normalizedPatientPhone = String(patientPhone || "").trim();
   const hasPatientEmail = Boolean(normalizedPatientEmail);
@@ -170,7 +175,19 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
 
     let assignedSlot = null;
     if (assignedDate && assignedTime) {
-      assignedSlot = parseAppointmentDateTime(assignedDate, assignedTime);
+      const clinic = await prisma.clinic.findUnique({
+        where: { id: clinicId },
+        select: { timeZone: true },
+      });
+      if (!clinic) {
+        return res.status(404).json({ message: "Clinic not found." });
+      }
+
+      assignedSlot = parseAppointmentDateTime(
+        assignedDate,
+        assignedTime,
+        clinic.timeZone,
+      );
       if (!assignedSlot) {
         return res.status(400).json({
           message: "Assigned appointment date or time is invalid.",
@@ -201,6 +218,7 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
                   paystackNextPaymentDate: true,
                   appointmentOpeningTime: true,
                   appointmentClosingTime: true,
+                  timeZone: true,
                 },
               },
             },
@@ -261,24 +279,19 @@ router.post("/:id/approve", protect, authorizeRoles("admin", "branch_manager", "
           let createdAppointment = null;
 
           if (assignedDate && assignedTime) {
-            const appointmentDay = new Date(assignedDate);
-            if (Number.isNaN(appointmentDay.getTime())) {
+            const appointmentDateRange = getAppointmentDateRange(assignedDate);
+            if (!appointmentDateRange) {
               const error = new Error("Assigned appointment date is invalid.");
               error.statusCode = 400;
               throw error;
             }
 
-            const startOfDay = new Date(appointmentDay);
-            startOfDay.setHours(0, 0, 0, 0);
-            const endOfDay = new Date(appointmentDay);
-            endOfDay.setHours(23, 59, 59, 999);
-
             const dayAppointments = await tx.appointment.findMany({
               where: {
                 patient: { clinicId, branchId, isDeleted: false },
                 appointmentDate: {
-                  gte: startOfDay,
-                  lte: endOfDay,
+                  gte: appointmentDateRange.start,
+                  lte: appointmentDateRange.end,
                 },
                 status: { not: "cancelled" },
               },

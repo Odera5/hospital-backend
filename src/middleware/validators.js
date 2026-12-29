@@ -4,7 +4,10 @@ import {
   validateEmailDomainWithMx,
 } from "../utils/disposableEmailBlocker.js";
 import { isValidInternationalPhoneNumber } from "../utils/contactValidation.js";
-import { isValidAppointmentTime } from "../utils/appointmentScheduling.js";
+import {
+  isValidAppointmentTime,
+  isValidAppointmentTimeZone,
+} from "../utils/appointmentScheduling.js";
 
 // =========================
 // Generic Error Handler
@@ -98,6 +101,12 @@ export const validateClinicProfileUpdate = [
     .optional()
     .custom(isValidAppointmentTime)
     .withMessage("Closing time must use 30-minute increments."),
+  body("timeZone")
+    .optional()
+    .isString()
+    .bail()
+    .custom(isValidAppointmentTimeZone)
+    .withMessage("Enter a valid IANA time zone, such as Africa/Lagos."),
   body("reminderOffsets").optional().isArray(),
   body("reminderOffsets.*").optional().isInt({ min: 1 }),
   handleValidationErrors,

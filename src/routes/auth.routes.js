@@ -173,6 +173,7 @@ const serializeClinic = (clinic) =>
         email: clinic.email,
         phone: clinic.phone,
         country: clinic.country || "",
+        timeZone: clinic.timeZone || "Africa/Lagos",
         city: clinic.city,
         address: clinic.address,
         contactPerson: clinic.contactPerson,
@@ -565,6 +566,9 @@ router.put(
           logoUrl,
           brandColor,
           reminderOffsets,
+          ...(req.body?.timeZone !== undefined
+            ? { timeZone: req.body.timeZone.trim() }
+            : {}),
           ...appointmentHoursUpdate,
           procedurePresetPrices,
         },

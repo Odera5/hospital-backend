@@ -1,6 +1,28 @@
 export const SLOT_MINUTES = 30;
 export const DEFAULT_APPOINTMENT_OPENING_TIME = "09:00";
 export const DEFAULT_APPOINTMENT_CLOSING_TIME = "17:00";
+export const DEFAULT_CLINIC_TIME_ZONE = "Africa/Lagos";
+const timeZoneFormatterCache = new Map();
+
+const getTimeZoneFormatter = (timeZone) => {
+  if (!timeZoneFormatterCache.has(timeZone)) {
+    timeZoneFormatterCache.set(
+      timeZone,
+      new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      }),
+    );
+  }
+
+  return timeZoneFormatterCache.get(timeZone);
+};
 
 export const parseTimeSlotToMinutes = (value) => {
   if (typeof value !== "string" || !value.includes(":")) return null;
@@ -14,6 +36,70 @@ export const parseTimeSlotToMinutes = (value) => {
 export const isValidAppointmentTime = (value) =>
   typeof value === "string" &&
   /^(?:[01]\d|2[0-3]):(?:00|30)$/.test(value);
+
+export const isValidAppointmentTimeZone = (value) => {
+  if (typeof value !== "string" || !value.trim()) return false;
+
+  try {
+    getTimeZoneFormatter(value.trim());
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const getAppointmentDateRange = (value) => {
+  const dateText =
+    value instanceof Date
+      ? Number.isNaN(value.getTime())
+        ? ""
+        : value.toISOString().slice(0, 10)
+      : String(value || "").trim().slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText);
+  if (!match) return null;
+
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const start = new Date(Date.UTC(year, month - 1, day));
+  if (
+    start.getUTCFullYear() !== year ||
+    start.getUTCMonth() !== month - 1 ||
+    start.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return {
+    start,
+    end: new Date(start.getTime() + 24 * 60 * 60 * 1000 - 1),
+  };
+};
+
+export const getAppointmentLocalDateTimeParts = (
+  value = new Date(),
+  timeZone = DEFAULT_CLINIC_TIME_ZONE,
+) => {
+  if (
+    !(value instanceof Date) ||
+    Number.isNaN(value.getTime()) ||
+    !isValidAppointmentTimeZone(timeZone)
+  ) {
+    return null;
+  }
+
+  const parts = Object.fromEntries(
+    getTimeZoneFormatter(timeZone)
+      .formatToParts(value)
+      .filter(({ type }) => type !== "literal")
+      .map(({ type, value: partValue }) => [type, partValue]),
+  );
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}`,
+  };
+};
 
 export const isValidAppointmentHours = (openingTime, closingTime) => {
   if (
@@ -71,20 +157,76 @@ export const getAppointmentRange = (timeSlot, duration = SLOT_MINUTES) => {
   };
 };
 
-export const getAppointmentStartDateTime = (appointmentDate, timeSlot) => {
-  const date = new Date(appointmentDate);
-  if (Number.isNaN(date.getTime())) return null;
+export const getAppointmentStartDateTime = (
+  appointmentDate,
+  timeSlot,
+  timeZone = DEFAULT_CLINIC_TIME_ZONE,
+) => {
+  const dateText =
+    appointmentDate instanceof Date
+      ? Number.isNaN(appointmentDate.getTime())
+        ? ""
+        : appointmentDate.toISOString().slice(0, 10)
+      : String(appointmentDate || "").trim().slice(0, 10);
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText);
+  const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(
+    String(timeSlot || "").trim(),
+  );
+  if (!dateMatch || !timeMatch || !isValidAppointmentTimeZone(timeZone)) {
+    return null;
+  }
 
-  const [hours, minutes] = String(timeSlot || "")
-    .split(":")
-    .map((value) => Number(value));
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+  const [, yearText, monthText, dayText] = dateMatch;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
 
-  date.setHours(hours, minutes, 0, 0);
-  return date;
+  const targetTime = Date.UTC(
+    year,
+    month - 1,
+    day,
+    Number(timeMatch[1]),
+    Number(timeMatch[2]),
+  );
+  const formatter = getTimeZoneFormatter(timeZone);
+  let candidateTime = targetTime;
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const parts = Object.fromEntries(
+      formatter
+        .formatToParts(new Date(candidateTime))
+        .filter(({ type }) => type !== "literal")
+        .map(({ type, value }) => [type, Number(value)]),
+    );
+    const representedTime = Date.UTC(
+      parts.year,
+      parts.month - 1,
+      parts.day,
+      parts.hour,
+      parts.minute,
+      parts.second,
+    );
+    const adjustment = targetTime - representedTime;
+    if (adjustment === 0) return new Date(candidateTime);
+    candidateTime += adjustment;
+  }
+
+  return null;
 };
 
-export const parseAppointmentDateTime = (dateValue, timeSlot) => {
+export const parseAppointmentDateTime = (
+  dateValue,
+  timeSlot,
+  timeZone = DEFAULT_CLINIC_TIME_ZONE,
+) => {
   const dateText = String(dateValue || "").trim();
   const timeText = String(timeSlot || "").trim();
   if (
@@ -95,17 +237,16 @@ export const parseAppointmentDateTime = (dateValue, timeSlot) => {
   }
 
   const [year, month, day] = dateText.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
+  const date = new Date(Date.UTC(year, month - 1, day));
   if (
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
   ) {
     return null;
   }
 
-  date.setHours(0, 0, 0, 0);
-  const start = getAppointmentStartDateTime(date, timeText);
+  const start = getAppointmentStartDateTime(date, timeText, timeZone);
   return start ? { date, start } : null;
 };
 
