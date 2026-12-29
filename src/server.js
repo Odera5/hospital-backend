@@ -14,6 +14,10 @@ import {
   startTrashCleanupWorker,
   stopTrashCleanupWorker,
 } from "./services/trashCleanupService.js";
+import {
+  startUnverifiedClinicCleanupWorker,
+  stopUnverifiedClinicCleanupWorker,
+} from "./services/unverifiedClinicCleanupService.js";
 import { prisma } from "./lib/prisma.js";
 import {
   startRateLimitCleanup,
@@ -38,6 +42,7 @@ const shutdown = async (signal) => {
     await stopAppointmentReminderWorker();
     await stopTrialFollowUpWorker();
     await stopTrashCleanupWorker();
+    await stopUnverifiedClinicCleanupWorker();
 
     if (server) {
       await new Promise((resolve, reject) => {
@@ -73,6 +78,7 @@ const startServer = async () => {
     startBirthdayGreetingWorker();
     startTrialFollowUpWorker();
     startTrashCleanupWorker();
+    startUnverifiedClinicCleanupWorker();
   } catch (err) {
     console.error("Failed to start server:", err);
     process.exit(1);

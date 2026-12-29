@@ -57,6 +57,12 @@ import {
   STAFF_BRANCH_ACCESS_MESSAGE,
 } from "../utils/branchAccess.js";
 import { isValidAppointmentHours } from "../utils/appointmentScheduling.js";
+import {
+  disablePaystackSubscription,
+  isInactivePaystackSubscriptionError,
+  recoverClinicPaystackSubscription,
+} from "../services/paystack.js";
+import { getPaystackDeactivationAction } from "../utils/paystackDeactivation.js";
 
 const router = express.Router();
 const STAFF_ROLES = ["admin", "branch_manager", "doctor", "nurse"];
@@ -70,6 +76,44 @@ const cookieSameSite =
   configuredCookieSameSite || (isProduction ? "none" : "lax");
 const cookieDomain =
   String(process.env.COOKIE_DOMAIN || "").trim() || undefined;
+
+const stopClinicAutoRenewal = async (clinic) => {
+  let billingClinic = clinic;
+  let action = getPaystackDeactivationAction(billingClinic);
+
+  if (action === "missing-details") {
+    billingClinic = await recoverClinicPaystackSubscription(billingClinic, {
+      forceRefresh: true,
+    });
+    action = getPaystackDeactivationAction(billingClinic);
+  }
+
+  if (action === "missing-details") {
+    const error = new Error(
+      "We could not verify the Paystack subscription details, so the clinic was not deactivated. Please contact support to stop billing safely.",
+    );
+    error.statusCode = 409;
+    throw error;
+  }
+
+  if (action !== "disable") {
+    return {};
+  }
+
+  try {
+    await disablePaystackSubscription({
+      subscriptionCode: billingClinic.paystackSubscriptionCode,
+      emailToken: billingClinic.paystackSubscriptionEmailToken,
+    });
+  } catch (error) {
+    if (!isInactivePaystackSubscriptionError(error)) {
+      throw error;
+    }
+  }
+
+  return { paystackSubscriptionStatus: "non-renewing" };
+};
+
 const buildCookieOptions = (maxAge) => ({
   httpOnly: true,
   secure: isProduction,
@@ -916,6 +960,10 @@ router.post(
         where: { id: req.user.id },
       });
 
+      if (!user) {
+        return res.status(404).json({ message: "Admin account not found" });
+      }
+
       if (
         !user.emailVerificationToken ||
         user.emailVerificationToken !== otp ||
@@ -927,33 +975,49 @@ router.post(
           .json({ message: "Invalid or expired verification code" });
       }
 
-      // Clear the token
-      await prisma.user.update({
-        where: { id: req.user.id },
-        data: {
-          emailVerificationToken: null,
-          emailVerificationExpiresAt: null,
-        },
-      });
-
-      const clinic = await prisma.clinic.update({
+      const clinic = await prisma.clinic.findUnique({
         where: { id: req.user.clinicId },
-        data: { isActive: false },
       });
+      if (!clinic) {
+        return res.status(404).json({ message: "Clinic not found" });
+      }
 
-      await prisma.user.updateMany({
-        where: { clinicId: req.user.clinicId },
-        data: { refreshToken: null },
+      const billingUpdate = await stopClinicAutoRenewal(clinic);
+      const deactivatedClinic = await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: req.user.id },
+          data: {
+            emailVerificationToken: null,
+            emailVerificationExpiresAt: null,
+          },
+        });
+
+        const updatedClinic = await tx.clinic.update({
+          where: { id: clinic.id },
+          data: {
+            isActive: false,
+            ...billingUpdate,
+          },
+        });
+
+        await tx.user.updateMany({
+          where: { clinicId: clinic.id },
+          data: { refreshToken: null },
+        });
+
+        return updatedClinic;
       });
 
       res.json({
         message:
-          "Clinic deactivated successfully. All staff logins are now blocked until support reactivates the clinic.",
-        clinic: serializeClinic(clinic),
+          "Clinic deactivated successfully. All staff logins are blocked and Paystack auto-renewal has been disabled where applicable.",
+        clinic: serializeClinic(deactivatedClinic),
       });
     } catch (error) {
       console.error("Verify deactivate clinic error:", error);
-      res.status(500).json({ message: "Failed to deactivate clinic" });
+      res.status(error.statusCode || 500).json({
+        message: error.message || "Failed to deactivate clinic",
+      });
     }
   },
 );

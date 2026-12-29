@@ -131,6 +131,8 @@ model Clinic {
   isActive                       Boolean                     @default(true)
   createdAt                      DateTime                    @default(now())
   updatedAt                      DateTime                    @updatedAt
+  unverifiedDeletion7DayReminderSentAt DateTime?
+  unverifiedDeletion1DayReminderSentAt DateTime?
   users                          User[]
   branches                       Branch[]
   patients                       Patient[]

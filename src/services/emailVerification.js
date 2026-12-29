@@ -202,6 +202,108 @@ export const sendVerificationEmail = async ({ email, name, token }) => {
   });
 };
 
+export const sendUnverifiedClinicDeletionReminderEmail = async ({
+  clinicId,
+  recipients,
+  daysUntilDeletion,
+}) => {
+  if (![1, 7].includes(daysUntilDeletion)) {
+    throw new Error("Unsupported unverified clinic cleanup reminder interval.");
+  }
+
+  const recipientEmails = [
+    ...new Set(
+      (Array.isArray(recipients) ? recipients : [])
+        .map((email) => String(email || "").trim())
+        .filter(Boolean),
+    ),
+  ].sort();
+  if (!clinicId || recipientEmails.length === 0) {
+    throw new Error("A clinic ID and at least one admin email are required.");
+  }
+
+  const loginUrl = `${getBaseUrl().replace(/\/+$/, "")}/login`;
+  const subject =
+    daysUntilDeletion === 7
+      ? "Action required: verify your CareChrome clinic account"
+      : "Final reminder: verify your CareChrome clinic account";
+  const notice = daysUntilDeletion === 7
+    ? "This is a reminder that your clinic registration is still unverified. If it remains unverified, the account will be eligible for permanent deletion after 90 days from registration. It will not be deleted sooner than 7 days after this notice."
+    : "This is the final reminder that your clinic registration is still unverified. If it remains unverified, the account will be eligible for permanent deletion. It will not be deleted sooner than 24 hours after this notice.";
+  const text = [
+    "Hello,",
+    "",
+    notice,
+    "",
+    "To keep the account, visit the sign-in page and choose “Resend verification email.” Complete the new verification link within 24 hours.",
+    loginUrl,
+    "",
+    "If you did not register this clinic, you can ignore this message.",
+  ].join("\n");
+  const html = `
+    <div style="font-family: Arial, sans-serif; background: #f1f5f9; padding: 32px 16px;">
+      <div style="max-width: 560px; margin: 0 auto; padding: 36px; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px;">
+        <h1 style="margin: 0 0 20px; color: #0f172a; font-size: 24px;">${subject}</h1>
+        <p style="color: #475569; line-height: 1.6;">${notice}</p>
+        <p style="color: #475569; line-height: 1.6;">To keep the account, visit the sign-in page, choose “Resend verification email,” and complete the new verification link within 24 hours.</p>
+        <p style="margin: 28px 0;">
+          <a href="${loginUrl}" style="display: inline-block; padding: 13px 22px; background: #0f766e; color: #fff; border-radius: 10px; text-decoration: none; font-weight: 700;">Sign in and verify</a>
+        </p>
+        <p style="color: #64748b; font-size: 13px;">If you did not register this clinic, you can ignore this message.</p>
+      </div>
+    </div>
+  `;
+
+  if (isResendConfigured()) {
+    const idempotencyDigest = crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify({
+          clinicId,
+          recipients: recipientEmails,
+          subject,
+          text,
+          html,
+        }),
+      )
+      .digest("hex");
+    const response = await fetch(RESEND_API_URL, {
+      method: "POST",
+      headers: {
+        "Idempotency-Key": `unverified-clinic-${idempotencyDigest}`,
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: `CareChrome <${getSenderEmail()}>`,
+        to: recipientEmails,
+        subject,
+        text,
+        html,
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      const error = new Error(
+        `Resend API error: ${response.status} ${errorText}`,
+      );
+      error.code = "RESEND_API_ERROR";
+      throw error;
+    }
+
+    return;
+  }
+
+  await getTransporter().sendMail({
+    from: `"CareChrome" <${getSenderEmail()}>`,
+    to: recipientEmails.join(", "),
+    subject,
+    text,
+    html,
+  });
+};
+
 export const sendDeactivationOtpEmail = async ({ email, name, otp }) => {
   const recipientName = name?.trim() || "there";
   const subject = "Clinic Deactivation Verification Code - CareChrome";
@@ -209,6 +311,7 @@ export const sendDeactivationOtpEmail = async ({ email, name, otp }) => {
     `Hello ${recipientName},`,
     "",
     "You have initiated the process to deactivate your clinic account.",
+    "If you complete this request, staff access will be blocked immediately and automatic Paystack renewal will be disabled where applicable. Payments already processed are not refunded.",
     `Your verification code is: ${otp}`,
     "",
     "This code will expire in 15 minutes. If you did not request this, please secure your account immediately.",
@@ -219,7 +322,7 @@ export const sendDeactivationOtpEmail = async ({ email, name, otp }) => {
           <h1 style="margin: 0 0 20px; font-size: 26px; font-weight: 800; color: #b91c1c; line-height: 1.3;">Deactivation Request</h1>
           <p style="margin: 0 0 32px; font-size: 16px; color: #475569; line-height: 1.6; text-align: left;">
             Hello ${recipientName},<br><br>
-            A request was made to deactivate your clinic account. If you proceed, all staff logins will be blocked and your subscription will be paused.
+            A request was made to deactivate your clinic account. If you complete this request, staff access will be blocked immediately and automatic Paystack renewal will be disabled where applicable. Payments already processed are not refunded.
           </p>
           <div style="margin: 32px 0; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 24px;">
             <p style="margin: 0 0 8px; font-size: 14px; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600;">Your Verification Code</p>
