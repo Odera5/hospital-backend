@@ -727,6 +727,7 @@ const claimDueNotifications = () =>
     RETURNING
       notification."id",
       notification."appointmentId",
+      notification."dedupeKey",
       notification."channel",
       notification."kind",
       notification."reminderOffset",
